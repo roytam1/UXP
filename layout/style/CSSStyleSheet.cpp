@@ -1854,6 +1854,121 @@ RuleHasPendingChildSheet(css::Rule *cssRule)
   return cssSheet != nullptr && !cssSheet->IsComplete();
 }
 
+static MOZ_ALWAYS_INLINE uint32_t
+ThrowDOMHierarchyRequestError(ErrorResult& aRv)
+{
+  aRv.Throw(NS_ERROR_DOM_HIERARCHY_REQUEST_ERR);
+  return 0;
+}
+
+// Check whether inserting a rule of type |aNewType| at |aIndex| preserves
+// the required stylesheet section ordering (CSS Cascade 5 §2 & §6.4.4.2):
+//   [@charset]? [@layer stmt]* [@import]* [@namespace]* [general]*
+// where [general] includes style rules, @layer blocks, @media, etc., as well
+// as any @layer statement rules that appear after @import or @namespace.
+static MOZ_ALWAYS_INLINE bool
+CanInsertRuleAt(CSSStyleSheetInner* aInner, int32_t aNewType, uint32_t aIndex)
+{
+  int32_t count = aInner->mOrderedRules.Count();
+  int32_t charsetEnd = 0;
+  if (count > 0 &&
+      aInner->mOrderedRules.SafeObjectAt(0)->GetType() == css::Rule::CHARSET_RULE) {
+    charsetEnd = 1;
+  }
+
+  // @charset is only allowed at index 0, and at most once.
+  if (aNewType == css::Rule::CHARSET_RULE) {
+    return aIndex == 0 && charsetEnd == 0;
+  }
+
+  // Nothing may be inserted before an existing @charset rule.
+  if (int32_t(aIndex) < charsetEnd) {
+    return false;
+  }
+
+  // Locate the contiguous @import and @namespace ranges, and the start of the
+  // general section (the first non-early rule).
+  int32_t firstImport = -1;
+  int32_t lastImport = -1;
+  int32_t firstNamespace = -1;
+  int32_t lastNamespace = -1;
+  int32_t firstGeneral = count;
+  bool seenImportOrNamespace = false;
+
+  for (int32_t i = charsetEnd; i < count; ++i) {
+    int32_t type = aInner->mOrderedRules.SafeObjectAt(i)->GetType();
+    if (type == css::Rule::IMPORT_RULE) {
+      if (firstImport == -1) {
+        firstImport = i;
+      }
+      lastImport = i;
+      seenImportOrNamespace = true;
+    } else if (type == css::Rule::NAMESPACE_RULE) {
+      if (firstNamespace == -1) {
+        firstNamespace = i;
+      }
+      lastNamespace = i;
+      seenImportOrNamespace = true;
+    } else if (type != css::Rule::LAYER_STATEMENT_RULE ||
+               seenImportOrNamespace) {
+      // Any non-layer-statement rule, or a @layer statement appearing after
+      // @import/@namespace, starts the general section.
+      if (firstGeneral == count) {
+        firstGeneral = i;
+      }
+    }
+  }
+
+  int32_t idx = int32_t(aIndex);
+  // Combined span [importNsStart .. importNsEnd] of all @import/@namespace rules.
+  int32_t importNsStart = (firstImport != -1) ? firstImport : firstNamespace;
+  int32_t importNsEnd = (lastNamespace != -1) ? lastNamespace : lastImport;
+
+  if (aNewType == css::Rule::IMPORT_RULE) {
+    // @import rules must stay contiguous and precede @namespace and general rules.
+    if (firstImport != -1) {
+      return idx >= firstImport && idx <= lastImport + 1;
+    }
+    if (firstNamespace != -1) {
+      // Must be immediately before @namespace so no @layer stmt sits between them.
+      return idx == firstNamespace;
+    }
+    // No @import or @namespace yet: allowed anywhere before the general section
+    // (any @layer statements after |idx| become part of the general section).
+    return idx <= firstGeneral;
+  }
+
+  if (aNewType == css::Rule::NAMESPACE_RULE) {
+    // @namespace rules must stay contiguous, follow @import, and precede general rules.
+    if (firstNamespace != -1) {
+      return idx >= firstNamespace && idx <= lastNamespace + 1;
+    }
+    if (lastImport != -1) {
+      // Must be immediately after @import so no @layer stmt sits between them.
+      return idx == lastImport + 1;
+    }
+    // No @import or @namespace yet: allowed anywhere before the general section.
+    return idx <= firstGeneral;
+  }
+
+  if (aNewType == css::Rule::LAYER_STATEMENT_RULE) {
+    // @layer statement rules are allowed before all @import/@namespace rules
+    // (early section) or after all of them (general section), but never
+    // interleaved between @import and/or @namespace rules.
+    if (importNsStart != -1 && idx > importNsStart && idx <= importNsEnd) {
+      return false;
+    }
+    return true;
+  }
+
+  // General rule (style rule, @layer block, @media, etc.): must come after
+  // all @import and @namespace rules.
+  if (importNsEnd != -1 && idx <= importNsEnd) {
+    return false;
+  }
+  return true;
+}
+
 uint32_t
 CSSStyleSheet::InsertRuleInternal(const nsAString& aRule,
                                   uint32_t aIndex,
@@ -1900,55 +2015,8 @@ CSSStyleSheet::InsertRuleInternal(const nsAString& aRule,
     return 0;
   }
 
-  // check that we're not inserting before a charset rule
-  css::Rule* nextRule = mInner->mOrderedRules.SafeObjectAt(aIndex);
-  if (nextRule) {
-    int32_t nextType = nextRule->GetType();
-    if (nextType == css::Rule::CHARSET_RULE) {
-      aRv.Throw(NS_ERROR_DOM_HIERARCHY_REQUEST_ERR);
-      return 0;
-    }
-
-    if (nextType == css::Rule::IMPORT_RULE &&
-        newType != css::Rule::CHARSET_RULE &&
-        newType != css::Rule::IMPORT_RULE) {
-      aRv.Throw(NS_ERROR_DOM_HIERARCHY_REQUEST_ERR);
-      return 0;
-    }
-
-    if (nextType == css::Rule::NAMESPACE_RULE &&
-        newType != css::Rule::CHARSET_RULE &&
-        newType != css::Rule::IMPORT_RULE &&
-        newType != css::Rule::NAMESPACE_RULE) {
-      aRv.Throw(NS_ERROR_DOM_HIERARCHY_REQUEST_ERR);
-      return 0;
-    }
-  }
-
-  if (aIndex != 0) {
-    // no inserting charset at nonzero position
-    if (newType == css::Rule::CHARSET_RULE) {
-      aRv.Throw(NS_ERROR_DOM_HIERARCHY_REQUEST_ERR);
-      return 0;
-    }
-
-    css::Rule* prevRule = mInner->mOrderedRules.SafeObjectAt(aIndex - 1);
-    int32_t prevType = prevRule->GetType();
-
-    if (newType == css::Rule::IMPORT_RULE &&
-        prevType != css::Rule::CHARSET_RULE &&
-        prevType != css::Rule::IMPORT_RULE) {
-      aRv.Throw(NS_ERROR_DOM_HIERARCHY_REQUEST_ERR);
-      return 0;
-    }
-
-    if (newType == css::Rule::NAMESPACE_RULE &&
-        prevType != css::Rule::CHARSET_RULE &&
-        prevType != css::Rule::IMPORT_RULE &&
-        prevType != css::Rule::NAMESPACE_RULE) {
-      aRv.Throw(NS_ERROR_DOM_HIERARCHY_REQUEST_ERR);
-      return 0;
-    }
+  if (!CanInsertRuleAt(mInner, newType, aIndex)) {
+    return ThrowDOMHierarchyRequestError(aRv);
   }
 
   if (!mInner->mOrderedRules.InsertObjectAt(rule, aIndex)) {
