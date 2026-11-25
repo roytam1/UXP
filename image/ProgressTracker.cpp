@@ -386,6 +386,10 @@ ProgressTracker::SyncNotifyProgress(Progress aProgress,
     progress |= FLAG_ONLOAD_BLOCKED | FLAG_ONLOAD_UNBLOCKED;
   }
 
+  // An explicit decode may request another size, or all animation frames.
+  // Its observers must hear about every completed decoder, not only the first.
+  progress |= aProgress & FLAG_DECODE_COMPLETE;
+
   // Apply the changes.
   mProgress |= progress;
 

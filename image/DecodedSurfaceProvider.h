@@ -11,6 +11,7 @@
 #define mozilla_image_DecodedSurfaceProvider_h
 
 #include "IDecodingTask.h"
+#include "mozilla/Atomics.h"
 #include "ISurfaceProvider.h"
 #include "SurfaceCache.h"
 
@@ -38,7 +39,10 @@ public:
   //////////////////////////////////////////////////////////////////////////////
 
 public:
+  DrawableSurface Surface() override { return DrawableSurface(WrapNotNull(this)); }
   bool IsFinished() const override;
+  bool IsFullyDecoded() const override { return mDecodeComplete && !mDecodeError; }
+  bool HasDecodeError() const override { return mDecodeError; }
   size_t LogicalSizeInBytes() const override;
 
 protected:
@@ -68,6 +72,8 @@ private:
   void FinishDecoding();
 
   /// The image associated with our decoder. Dropped after decoding.
+  Atomic<bool> mDecodeComplete;
+  Atomic<bool> mDecodeError;
   RefPtr<RasterImage> mImage;
 
   /// Mutex protecting access to mDecoder.

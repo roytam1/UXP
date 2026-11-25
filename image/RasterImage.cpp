@@ -1065,6 +1065,34 @@ RasterImage::CanDiscard() {
          (!mAnimationState || gfxPrefs::ImageMemAnimatedDiscardable());    // Can discard animated images if the pref is set
 }
 
+nsresult
+RasterImage::DecodeForImageElement(bool& aComplete)
+{
+  aComplete = false;
+  if (mError || (mHasSize && mSize.IsEmpty())) {
+    return NS_ERROR_FAILURE;
+  }
+  if (!mHasSize) {
+    return NS_OK;
+  }
+  PlaybackType playback = mAnimationState ? PlaybackType::eAnimated
+                                         : PlaybackType::eStatic;
+  auto result = SurfaceCache::Lookup(ImageKey(this),
+    RasterSurfaceKey(mSize, DefaultSurfaceFlags(), playback));
+  if (result) {
+    result.Surface().RequestFullDecode(this);
+    if (result.Surface().HasDecodeError()) {
+      return NS_ERROR_FAILURE;
+    }
+    aComplete = result.Surface().IsFullyDecoded();
+    return NS_OK;
+  }
+  if (result.Type() == MatchType::NOT_FOUND) {
+    return Decode(mSize, FLAG_ASYNC_NOTIFY, playback);
+  }
+  return NS_OK;
+}
+
 NS_IMETHODIMP
 RasterImage::StartDecoding()
 {

@@ -116,6 +116,20 @@ public:
    */
   bool Reset();
 
+  // Disable decode-on-demand for an explicit decode() request. The provider
+  // restarts from the beginning first if frames have already been discarded.
+  bool RequestFullDecode()
+  {
+    MOZ_ASSERT(!MayDiscard());
+    bool restart = mPending == 0 && !mSizeKnown;
+    mThreshold = SIZE_MAX;
+    mBatch = SIZE_MAX / 4;
+    if (!mSizeKnown) {
+      mPending = SIZE_MAX / 2;
+    }
+    return restart;
+  }
+
   /**
    * @returns True if frames post-advance may be discarded and redecoded on
    *          demand, else false.
