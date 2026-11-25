@@ -189,7 +189,13 @@ AnimationSurfaceProvider::RequestFullDecode(RasterImage* aImage)
     if (mFrames.MayDiscard()) {
       size_t displayed = mFrames.Displayed();
       restart = mFrames.PendingDecode() == 0;
-      mDecoder = DecoderFactory::CloneAnimationDecoder(mDecoder);
+      RefPtr<Decoder> decoder = DecoderFactory::CloneAnimationDecoder(mDecoder);
+      if (!decoder) {
+        mDecodeError = true;
+        mFullDecodeRequested = false;
+        return;
+      }
+      mDecoder = decoder;
       mDecodeComplete = false;
       mDecodeError = false;
       mFrames = AnimationFrameBuffer();

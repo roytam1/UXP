@@ -1444,6 +1444,47 @@ imgLoader::FindEntryProperties(nsIURI* uri,
   return NS_OK;
 }
 
+bool
+imgLoader::IsImageAvailable(nsIURI* aURI, nsINode* aContext,
+                            nsIPrincipal* aPrincipal, int32_t aCORSMode,
+                            ReferrerPolicy aReferrerPolicy,
+                            nsContentPolicyType aPolicyType)
+{
+  if (!aURI) {
+    return false;
+  }
+  nsIDocument* doc = aContext->OwnerDoc();
+  PrincipalOriginAttributes attrs =
+    BasePrincipal::Cast(aPrincipal)->OriginAttributesRef();
+  nsresult rv;
+  ImageCacheKey key(aURI, attrs, doc, rv);
+  if (NS_FAILED(rv)) {
+    return false;
+  }
+  RefPtr<imgCacheEntry> entry;
+  if (!GetCache(key).Get(key, getter_AddRefs(entry)) || !entry) {
+    return false;
+  }
+  RefPtr<imgRequest> request = entry->GetRequest();
+  if (!request) {
+    return false;
+  }
+  RefPtr<ProgressTracker> tracker = request->GetProgressTracker();
+  Progress progress = tracker->GetProgress();
+  if (!(progress & FLAG_LOAD_COMPLETE) || (progress & FLAG_HAS_ERROR)) {
+    return false;
+  }
+  nsCOMPtr<nsILoadGroup> group = doc->GetDocumentLoadGroup();
+  nsLoadFlags flags = nsIRequest::LOAD_NORMAL;
+  if (group) {
+    group->GetLoadFlags(&flags);
+  }
+  return ValidateEntry(entry, aURI, doc->GetDocumentURI(),
+                       doc->GetDocumentURI(), aReferrerPolicy, group,
+                       nullptr, doc, flags, aPolicyType, false,
+                       nullptr, aPrincipal, aCORSMode);
+}
+
 NS_IMETHODIMP_(void)
 imgLoader::ClearCacheForControlledDocument(nsIDocument* aDoc)
 {
