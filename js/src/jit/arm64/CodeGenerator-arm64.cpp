@@ -740,44 +740,30 @@ CodeGeneratorARM64::emitRoundToInt32(FloatRegister src, FloatRegister temp, Regi
 
     masm.Fcmp(input, 0.0);
     masm.B(Assembler::Overflow, fail);
+    masm.Frinta(rounded, input);
+    masm.Fcvtzs(output, rounded);
 
-    // For negative inputs, subtracting the integral part gives an exact
-    // fractional remainder. A remainder of -0.5 rounds toward zero.
-    Label negative, checkRange, done;
-    masm.B(vixl::lt, &negative);
-    masm.Fcvtas(output, input);
-    masm.Cbnz(output, &checkRange);
+    // FRINTA rounds ties away from zero. JavaScript rounds ties toward
+    // positive infinity, so adjust only negative half-integers.
+    Label checkRange;
+    masm.B(vixl::ge, &checkRange);
+    masm.Fsub(fraction, input, rounded);
+    masm.Fmov(rounded, 0.5);
+    masm.Fcmp(fraction, rounded);
+    masm.Cinc(output, output, Assembler::Equal);
+    masm.bind(&checkRange);
+
+    masm.Cmp(output, Operand(output.W(), vixl::SXTW));
+    masm.B(Assembler::NotEqual, fail);
+
+    // Keep negative zero in the floating-point representation by bailing out.
+    Label nonZero;
+    masm.Cbnz(output, &nonZero);
     const ARMRegister bits(temps.AcquireX().asUnsized(), size);
     masm.Fmov(bits, input);
     masm.Tbnz(bits, size - 1, fail);
-    masm.B(&done);
-
-    masm.bind(&negative);
-    masm.Frintz(rounded, input);
-    masm.Fsub(fraction, input, rounded);
-    masm.Fcvtzs(output, rounded);
-    masm.Fmov(rounded, -0.5);
-    masm.Fcmp(fraction, rounded);
-    // Check the 64-bit result before decrementing, which could otherwise wrap.
-    masm.Cbz(output, &checkRange);
-    masm.B(Assembler::GreaterThanOrEqual, &checkRange);
-    masm.Cmp(output, Operand(output.W(), vixl::SXTW));
-    masm.B(Assembler::NotEqual, fail);
-    masm.Sub(output, output, 1);
-    masm.B(&checkRange);
-
-    masm.bind(&checkRange);
-    masm.Cmp(output, Operand(output.W(), vixl::SXTW));
-    masm.B(Assembler::NotEqual, fail);
-    // If the truncated result is zero, only x < -0.5 rounds to -1.
-    Label nonZero;
-    masm.Cbnz(output, &nonZero);
-    masm.Fcmp(fraction, rounded);
-    masm.B(Assembler::GreaterThanOrEqual, fail);
-    masm.Sub(output, output, 1);
     masm.bind(&nonZero);
     masm.Mov(output.W(), output.W());
-    masm.bind(&done);
 }
 
 void
