@@ -282,14 +282,30 @@ JitRuntime::generateEnterJIT(JSContext* cx, EnterJitType type)
     return code;
 }
 
+// The bailout structures index their register arrays by architectural register
+// number. Save every slot, including the reserved stack-pointer slot.
+static void
+PushRegisterDump(MacroAssembler& masm)
+{
+    masm.subFromStackPtr(Imm32(Registers::Total * sizeof(uintptr_t)));
+    for (unsigned i = 0; i < Registers::Total; i += 2) {
+        masm.Stp(ARMRegister::XRegFromCode(i), ARMRegister::XRegFromCode(i + 1),
+                 MemOperand(masm.GetStackPointer64(), i * sizeof(uintptr_t)));
+    }
+
+    masm.subFromStackPtr(Imm32(FloatRegisters::TotalPhys * sizeof(double)));
+    for (unsigned i = 0; i < FloatRegisters::TotalPhys; i += 2) {
+        masm.Stp(ARMFPRegister::DRegFromCode(i), ARMFPRegister::DRegFromCode(i + 1),
+                 MemOperand(masm.GetStackPointer64(), i * sizeof(double)));
+    }
+}
+
 JitCode*
 JitRuntime::generateInvalidator(JSContext* cx)
 {
     MacroAssembler masm;
 
-    masm.push(r0, r1, r2, r3);
-
-    masm.PushRegsInMask(AllRegs);
+    PushRegisterDump(masm);
     masm.moveStackPtrTo(r0);
 
     masm.Sub(x1, masm.GetStackPointer64(), Operand(sizeof(size_t)));
@@ -432,95 +448,28 @@ JitRuntime::generateArgumentsRectifier(JSContext* cx, void** returnAddrOut)
 }
 
 static void
-PushBailoutFrame(MacroAssembler& masm, uint32_t frameClass, Register spArg)
+GenerateBailoutThunk(JSContext* cx, MacroAssembler& masm)
 {
-    // the stack should look like:
-    // [IonFrame]
-    // bailoutFrame.registersnapshot
-    // bailoutFrame.fpsnapshot
-    // bailoutFrame.snapshotOffset
-    // bailoutFrame.frameSize
+    // The caller already pushed the snapshot offset and Ion frame size.
+    PushRegisterDump(masm);
+    masm.moveStackPtrTo(r0);
 
-    // STEP 1a: Save our register sets to the stack so Bailout() can read
-    // everything.
-    // sp % 8 == 0
-
-    // We don't have to push everything, but this is likely easier.
-    // Setting regs_.
-    masm.subFromStackPtr(Imm32(Registers::TotalPhys * sizeof(void*)));
-    for (uint32_t i = 0; i < Registers::TotalPhys; i += 2) {
-        masm.Stp(ARMRegister::XRegFromCode(i),
-                 ARMRegister::XRegFromCode(i + 1),
-                 MemOperand(masm.GetStackPointer64(), i * sizeof(void*)));
-    }
-
-    // Since our datastructures for stack inspection are compile-time fixed,
-    // if there are only 16 double registers, then we need to reserve
-    // space on the stack for the missing 16.
-    masm.subFromStackPtr(Imm32(FloatRegisters::TotalPhys * sizeof(double)));
-    for (uint32_t i = 0; i < FloatRegisters::TotalPhys; i += 2) {
-        masm.Stp(ARMFPRegister::DRegFromCode(i),
-                 ARMFPRegister::DRegFromCode(i + 1),
-                 MemOperand(masm.GetStackPointer64(), i * sizeof(void*)));
-    }
-
-    // STEP 1b: Push both the "return address" of the function call (the address
-    //          of the instruction after the call that we used to get here) as
-    //          well as the callee token onto the stack. The return address is
-    //          currently in r14. We will proceed by loading the callee token
-    //          into a sacrificial register <= r14, then pushing both onto the
-    //          stack.
-
-    // Now place the frameClass onto the stack, via a register.
-    masm.Mov(x9, frameClass);
-
-    // And onto the stack. Since the stack is full, we need to put this one past
-    // the end of the current stack. Sadly, the ABI says that we need to always
-    // point to the lowest place that has been written. The OS is free to do
-    // whatever it wants below sp.
-    masm.push(r30, r9);
-    masm.moveStackPtrTo(spArg);
-}
-
-static void
-GenerateBailoutThunk(JSContext* cx, MacroAssembler& masm, uint32_t frameClass)
-{
-    PushBailoutFrame(masm, frameClass, r0);
-
-    // SP % 8 == 4
-    // STEP 1c: Call the bailout function, giving a pointer to the
-    //          structure we just blitted onto the stack.
-    // Make space for the BaselineBailoutInfo* outparam.
-    const int sizeOfBailoutInfo = sizeof(void*) * 2;
-    masm.reserveStack(sizeOfBailoutInfo);
+    masm.reserveStack(sizeof(void*));
     masm.moveStackPtrTo(r1);
-
     masm.setupUnalignedABICall(r2);
     masm.passABIArg(r0);
     masm.passABIArg(r1);
     masm.callWithABI(JS_FUNC_TO_DATA_PTR(void*, Bailout));
+    masm.Pop(r2);
 
-    masm.Ldr(x2, MemOperand(masm.GetStackPointer64(), 0));
-    masm.addToStackPtr(Imm32(sizeOfBailoutInfo));
+    static const uint32_t DumpSize = Registers::Total * sizeof(uintptr_t) +
+                                     FloatRegisters::TotalPhys * sizeof(double);
+    masm.addToStackPtr(Imm32(DumpSize));
+    masm.loadPtr(Address(masm.getStackPointer(), 0), r1);
+    masm.addToStackPtr(Imm32(2 * sizeof(void*)));
+    masm.addToStackPtr(r1);
 
-    static const uint32_t BailoutDataSize = sizeof(void*) * Registers::Total +
-                                            sizeof(double) * FloatRegisters::TotalPhys;
-
-    if (frameClass == NO_FRAME_SIZE_CLASS_ID) {
-        vixl::UseScratchRegisterScope temps(&masm.asVIXL());
-        const ARMRegister scratch64 = temps.AcquireX();
-
-        masm.Ldr(scratch64, MemOperand(masm.GetStackPointer64(), sizeof(uintptr_t)));
-        masm.addToStackPtr(Imm32(BailoutDataSize + 32));
-        masm.addToStackPtr(scratch64.asUnsized());
-    } else {
-        uint32_t frameSize = FrameSizeClass::FromClass(frameClass).frameSize();
-        masm.addToStackPtr(Imm32(frameSize + BailoutDataSize + sizeof(void*)));
-    }
-
-    // Jump to shared bailout tail. The BailoutInfo pointer has to be in r9.
-    JitCode* bailoutTail = cx->runtime()->jitRuntime()->getBailoutTail();
-    masm.branch(bailoutTail);
+    masm.branch(cx->runtime()->jitRuntime()->getBailoutTail());
 }
 
 JitCode*
@@ -538,7 +487,7 @@ JitCode*
 JitRuntime::generateBailoutHandler(JSContext* cx)
 {
     MacroAssembler masm(cx);
-    GenerateBailoutThunk(cx, masm, NO_FRAME_SIZE_CLASS_ID);
+    GenerateBailoutThunk(cx, masm);
 
 #ifdef JS_ION_PERF
     writePerfSpewerJitCodeProfile(code, "BailoutHandler");
