@@ -315,8 +315,7 @@ class Assembler : public vixl::Assembler
 
     static void PatchWrite_NearCall(CodeLocationLabel start, CodeLocationLabel toCall) {
         Instruction* dest = (Instruction*)start.raw();
-        //printf("patching %p with call to %p\n", start.raw(), toCall.raw());
-        bl(dest, ((Instruction*)toCall.raw() - dest)>>2);
+        bl(dest, (toCall.raw() - start.raw()) / vixl::kInstructionSize);
 
     }
     static void PatchDataWithValueCheck(CodeLocationLabel label,

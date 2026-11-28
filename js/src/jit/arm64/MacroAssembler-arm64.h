@@ -1222,29 +1222,19 @@ class MacroAssemblerCompat : public vixl::MacroAssembler
     CodeOffsetJump jumpWithPatch(RepatchLabel* label, Condition cond = Always,
                                  Label* documentation = nullptr)
     {
-        ARMBuffer::PoolEntry pe;
-        BufferOffset load_bo;
-        BufferOffset branch_bo;
-
-        // Does not overwrite condition codes from the caller.
-        {
-            vixl::UseScratchRegisterScope temps(this);
-            const ARMRegister scratch64 = temps.AcquireX();
-            load_bo = immPool64(scratch64, (uint64_t)label, &pe);
-        }
-
         MOZ_ASSERT(!label->bound());
-        if (cond != Always) {
-            Label notTaken;
+        Label notTaken;
+        if (cond != Always)
             B(&notTaken, Assembler::InvertCondition(cond));
-            branch_bo = b(-1);
-            bind(&notTaken);
-        } else {
-            nop();
-            branch_bo = b(-1);
-        }
-        label->use(branch_bo.getOffset());
-        return CodeOffsetJump(load_bo.getOffset(), pe.index());
+
+        ARMBuffer::PoolEntry poolEntry;
+        vixl::UseScratchRegisterScope temps(this);
+        const ARMRegister scratch = temps.AcquireX();
+        BufferOffset load = immPool64(scratch, 0, &poolEntry);
+        BufferOffset branch = b(-1);
+        label->use(branch.getOffset());
+        bind(&notTaken);
+        return CodeOffsetJump(load.getOffset(), poolEntry.index());
     }
     CodeOffsetJump backedgeJump(RepatchLabel* label, Label* documentation = nullptr) {
         return jumpWithPatch(label, Always, documentation);
@@ -1259,10 +1249,14 @@ class MacroAssemblerCompat : public vixl::MacroAssembler
     }
 
     void branchNegativeZero(FloatRegister reg, Register scratch, Label* label) {
-        MOZ_CRASH("branchNegativeZero");
+        Fmov(ARMRegister(scratch, 64), ARMFPRegister(reg, 64));
+        cmpPtr(scratch, ImmWord(uint64_t(1) << 63));
+        B(Assembler::Equal, label);
     }
     void branchNegativeZeroFloat32(FloatRegister reg, Register scratch, Label* label) {
-        MOZ_CRASH("branchNegativeZeroFloat32");
+        Fmov(ARMRegister(scratch, 32), ARMFPRegister(reg, 32));
+        cmp32(scratch, Imm32(INT32_MIN));
+        B(Assembler::Equal, label);
     }
 
     void boxDouble(FloatRegister src, const ValueOperand& dest) {
@@ -1287,10 +1281,10 @@ class MacroAssemblerCompat : public vixl::MacroAssembler
     }
 
     void unboxArgObjMagic(const ValueOperand& src, Register dest) {
-        MOZ_CRASH("unboxArgObjMagic");
+        movePtr(ImmWord(0), dest);
     }
     void unboxArgObjMagic(const Address& src, Register dest) {
-        MOZ_CRASH("unboxArgObjMagic");
+        movePtr(ImmWord(0), dest);
     }
 
     void unboxBoolean(const ValueOperand& src, Register dest) {
