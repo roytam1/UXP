@@ -480,7 +480,8 @@ MacroAssembler::Pop(Register reg)
 void
 MacroAssembler::Pop(FloatRegister f)
 {
-    MOZ_CRASH("NYI: Pop(FloatRegister)");
+    pop(f);
+    adjustFrame(-int32_t(sizeof(double)));
 }
 
 void

@@ -278,7 +278,7 @@ MoveEmitterARM64::completeCycle(const MoveOperand& from, const MoveOperand& to, 
             masm.Ldr(scratch32, cycleSlot());
             masm.Str(scratch32, toMemOperand(to));
         } else {
-            masm.Ldr(toARMReg64(to), cycleSlot());
+            masm.Ldr(toARMReg32(to), cycleSlot());
         }
         break;
 

@@ -253,23 +253,11 @@ class FloatRegisters
     static const uint32_t Allocatable = 31; // Without d31, the scratch register.
 
     // d31 is the ScratchFloatReg.
-    static const SetType NonVolatileMask =
-        SetType((1 << FloatRegisters::d8) | (1 << FloatRegisters::d9) |
-                (1 << FloatRegisters::d10) | (1 << FloatRegisters::d11) |
-                (1 << FloatRegisters::d12) | (1 << FloatRegisters::d13) |
-                (1 << FloatRegisters::d14) | (1 << FloatRegisters::d15) |
-                (1 << FloatRegisters::d16) | (1 << FloatRegisters::d17) |
-                (1 << FloatRegisters::d18) | (1 << FloatRegisters::d19) |
-                (1 << FloatRegisters::d20) | (1 << FloatRegisters::d21) |
-                (1 << FloatRegisters::d22) | (1 << FloatRegisters::d23) |
-                (1 << FloatRegisters::d24) | (1 << FloatRegisters::d25) |
-                (1 << FloatRegisters::d26) | (1 << FloatRegisters::d27) |
-                (1 << FloatRegisters::d28) | (1 << FloatRegisters::d29) |
-                (1 << FloatRegisters::d30)) * SpreadCoefficient;
-
+    // The lower 64 bits of v8-v15 are callee-saved by AAPCS64.
+    static const SetType NonVolatileMask = (SetType(0xff) << d8) * SpreadCoefficient;
     static const SetType VolatileMask = AllMask & ~NonVolatileMask;
-    static const SetType AllDoubleMask = AllMask;
-    static const SetType AllSingleMask = AllMask;
+    static const SetType AllDoubleMask = AllPhysMask;
+    static const SetType AllSingleMask = AllPhysMask << TotalPhys;
 
     static const SetType WrapperMask = VolatileMask;
 
@@ -362,7 +350,7 @@ struct FloatRegister
     }
 
     const char* name() const {
-        return FloatRegisters::GetName(code());
+        return FloatRegisters::GetName(code_);
     }
     bool volatile_() const {
         return !!((SetType(1) << code()) & FloatRegisters::VolatileMask);
@@ -405,7 +393,7 @@ struct FloatRegister
         return numAliased();
     }
     void alignedAliased(uint32_t aliasIdx, FloatRegister* ret) {
-        MOZ_ASSERT(aliasIdx == 0);
+        MOZ_ASSERT(aliasIdx < numAlignedAliased());
         aliased(aliasIdx, ret);
     }
     SetType alignedOrDominatedAliasedSet() const {

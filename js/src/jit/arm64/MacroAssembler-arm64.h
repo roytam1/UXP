@@ -205,7 +205,7 @@ class MacroAssemblerCompat : public vixl::MacroAssembler
         pop(v.valueReg());
     }
     void pop(const FloatRegister& f) {
-        vixl::MacroAssembler::Pop(ARMRegister(f.code(), 64));
+        vixl::MacroAssembler::Pop(ARMFPRegister(f, 64));
     }
 
     void Pop(ARMRegister reg) {
@@ -1710,17 +1710,23 @@ class MacroAssemblerCompat : public vixl::MacroAssembler
         return truthy ? Condition::NonZero : Condition::Zero;
     }
     void int32OrDouble(Register src, ARMFPRegister dest) {
-        Label isInt32;
-        Label join;
-        testInt32(Equal, ValueOperand(src));
-        B(&isInt32, Equal);
-        // is double, move teh bits as is
+        Label isInt32, done;
+        vixl::UseScratchRegisterScope temps(this);
+        temps.Exclude(ARMRegister(src, 64));
+        const ARMRegister tag = temps.AcquireX();
+        Lsr(tag, ARMRegister(src, 64), JSVAL_TAG_SHIFT);
+
+        // The tag does not fit in a CMP immediate, and src may already
+        // occupy the other scratch register. Compare it in two pieces.
+        Sub(tag.W(), tag.W(), JSVAL_TAG_INT32 & ~0xfff);
+        Cmp(tag.W(), JSVAL_TAG_INT32 & 0xfff);
+        B(Assembler::Equal, &isInt32);
+
         Fmov(dest, ARMRegister(src, 64));
-        B(&join);
+        B(&done);
         bind(&isInt32);
-        // is int32, do a conversion while moving
         Scvtf(dest, ARMRegister(src, 32));
-        bind(&join);
+        bind(&done);
     }
     void loadUnboxedValue(Address address, MIRType type, AnyRegister dest) {
         if (dest.isFloat()) {

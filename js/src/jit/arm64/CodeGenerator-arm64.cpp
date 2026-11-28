@@ -194,14 +194,14 @@ void
 CodeGeneratorARM64::visitAbsD(LAbsD* ins)
 {
     ARMFPRegister input(ToFloatRegister(ins->input()), 64);
-    masm.Fabs(input, input);
+    masm.Fabs(ARMFPRegister(ToFloatRegister(ins->output()), input.size()), input);
 }
 
 void
 CodeGeneratorARM64::visitAbsF(LAbsF* ins)
 {
     ARMFPRegister input(ToFloatRegister(ins->input()), 32);
-    masm.Fabs(input, input);
+    masm.Fabs(ARMFPRegister(ToFloatRegister(ins->output()), input.size()), input);
 }
 
 void
@@ -1150,7 +1150,7 @@ CodeGeneratorARM64::visitNotD(LNotD* ins)
     // Comparison with NaN sets V in the NZCV register.
     // If the input was NaN, output must now be zero, so it can be incremented.
     // The instruction is read: "output = if NoOverflow then output else 0+1".
-    masm.Csinc(output, output, ZeroRegister32, Assembler::NoOverflow);
+    masm.csinc(output, output, ZeroRegister32, Assembler::NoOverflow);
 }
 
 void
@@ -1166,7 +1166,7 @@ CodeGeneratorARM64::visitNotF(LNotF* ins)
     // Comparison with NaN sets V in the NZCV register.
     // If the input was NaN, output must now be zero, so it can be incremented.
     // The instruction is read: "output = if NoOverflow then output else 0+1".
-    masm.Csinc(output, output, ZeroRegister32, Assembler::NoOverflow);
+    masm.csinc(output, output, ZeroRegister32, Assembler::NoOverflow);
 }
 
 void
@@ -1400,9 +1400,7 @@ CodeGeneratorARM64::setReturnDoubleRegs(LiveRegisterSet* regs)
 {
     MOZ_ASSERT(ReturnFloat32Reg.code_ == FloatRegisters::s0);
     MOZ_ASSERT(ReturnDoubleReg.code_ == FloatRegisters::d0);
-    FloatRegister s1 = {FloatRegisters::s1, FloatRegisters::Single};
     regs->add(ReturnFloat32Reg);
-    regs->add(s1);
     regs->add(ReturnDoubleReg);
 }
 
