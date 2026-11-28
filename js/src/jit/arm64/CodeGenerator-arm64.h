@@ -13,7 +13,6 @@ namespace js {
 namespace jit {
 
 class OutOfLineBailout;
-class OutOfLineTableSwitch;
 
 class CodeGeneratorARM64 : public CodeGeneratorShared
 {
@@ -59,8 +58,9 @@ class CodeGeneratorARM64 : public CodeGeneratorShared
 
   protected:
     bool generateOutOfLineCode();
+    void emitRoundToInt32(FloatRegister src, FloatRegister temp, Register dest,
+                          unsigned size, Label* fail);
 
-    void emitRoundDouble(FloatRegister src, Register dest, Label* fail);
 
     // Emits a branch that directs control flow to the true block if |cond| is
     // true, and the false block if |cond| is false.
@@ -153,23 +153,13 @@ class CodeGeneratorARM64 : public CodeGeneratorShared
     virtual void visitCtzI(LCtzI* lir);
     // Out of line visitors.
     void visitOutOfLineBailout(OutOfLineBailout* ool);
-    void visitOutOfLineTableSwitch(OutOfLineTableSwitch* ool);
 
   protected:
     ValueOperand ToValue(LInstruction* ins, size_t pos);
     ValueOperand ToOutValue(LInstruction* ins);
     ValueOperand ToTempValue(LInstruction* ins, size_t pos);
 
-    // Functions for LTestVAndBranch.
-    Register splitTagForTest(const ValueOperand& value);
 
-    void storeElementTyped(const LAllocation* value, MIRType valueType, MIRType elementType,
-                           Register elements, const LAllocation* index);
-
-    void divICommon(MDiv* mir, Register lhs, Register rhs, Register output, LSnapshot* snapshot,
-                    Label& done);
-    void modICommon(MMod* mir, Register lhs, Register rhs, Register output, LSnapshot* snapshot,
-                    Label& done);
 
   public:
     void visitBox(LBox* box);
@@ -178,17 +168,12 @@ class CodeGeneratorARM64 : public CodeGeneratorShared
     void visitDouble(LDouble* ins);
     void visitFloat32(LFloat32* ins);
 
-    void visitLoadSlotV(LLoadSlotV* load);
-    void visitLoadSlotT(LLoadSlotT* load);
-    void visitStoreSlotT(LStoreSlotT* load);
 
-    void visitLoadElementT(LLoadElementT* load);
 
     void visitGuardShape(LGuardShape* guard);
     void visitGuardObjectGroup(LGuardObjectGroup* guard);
     void visitGuardClass(LGuardClass* guard);
 
-    void visitInterruptCheck(LInterruptCheck* lir);
 
     void visitNegI(LNegI* lir);
     void visitNegD(LNegD* lir);
