@@ -1819,11 +1819,84 @@ class MacroAssemblerCompat : public vixl::MacroAssembler
     }
 
   private:
+    void loadExclusive32(unsigned nbytes, ARMRegister output, const MemOperand& address) {
+        switch (nbytes) {
+          case 1: Ldxrb(output, address); break;
+          case 2: Ldxrh(output, address); break;
+          case 4: Ldxr(output, address); break;
+          default: MOZ_CRASH("Invalid atomic access width");
+        }
+    }
+
+    void storeExclusive32(unsigned nbytes, ARMRegister status, ARMRegister value,
+                          const MemOperand& address)
+    {
+        switch (nbytes) {
+          case 1: Stxrb(status, value, address); break;
+          case 2: Stxrh(status, value, address); break;
+          case 4: Stxr(status, value, address); break;
+          default: MOZ_CRASH("Invalid atomic access width");
+        }
+    }
+
+    void signExtendAtomicResult(unsigned nbytes, bool signExtend, ARMRegister output) {
+        if (signExtend && nbytes == 1)
+            Sxtb(output, output);
+        if (signExtend && nbytes == 2)
+            Sxth(output, output);
+    }
+
     template <typename T>
-    void compareExchange(int nbytes, bool signExtend, const T& address, Register oldval,
+    void compareExchange(unsigned nbytes, bool signExtend, const T& address, Register oldval,
                          Register newval, Register output)
     {
-        MOZ_CRASH("compareExchange");
+        vixl::UseScratchRegisterScope temps(this);
+        const ARMRegister base = temps.AcquireX();
+        computeEffectiveAddress(address, base.asUnsized());
+        const ARMRegister status = temps.AcquireW();
+        const ARMRegister result(output, 32);
+        const ARMRegister expected(oldval, 32);
+        const ARMRegister replacement(newval, 32);
+        const MemOperand mem(base);
+        Label retry, mismatch, done;
+
+        Dmb(vixl::InnerShareable, vixl::BarrierAll);
+        bind(&retry);
+        loadExclusive32(nbytes, result, mem);
+        if (nbytes == 4)
+            Cmp(result, expected);
+        else
+            Cmp(result, Operand(expected, nbytes == 1 ? vixl::UXTB : vixl::UXTH));
+        B(Assembler::NotEqual, &mismatch);
+        storeExclusive32(nbytes, status, replacement, mem);
+        Cbnz(status, &retry);
+        B(&done);
+        bind(&mismatch);
+        Clrex();
+        bind(&done);
+        Dmb(vixl::InnerShareable, vixl::BarrierAll);
+        signExtendAtomicResult(nbytes, signExtend, result);
+    }
+
+    template <typename T>
+    void atomicExchange(unsigned nbytes, bool signExtend, const T& address, Register value,
+                        Register output)
+    {
+        vixl::UseScratchRegisterScope temps(this);
+        const ARMRegister base = temps.AcquireX();
+        computeEffectiveAddress(address, base.asUnsized());
+        const ARMRegister status = temps.AcquireW();
+        const ARMRegister result(output, 32);
+        const MemOperand mem(base);
+        Label retry;
+
+        Dmb(vixl::InnerShareable, vixl::BarrierAll);
+        bind(&retry);
+        loadExclusive32(nbytes, result, mem);
+        storeExclusive32(nbytes, status, ARMRegister(value, 32), mem);
+        Cbnz(status, &retry);
+        Dmb(vixl::InnerShareable, vixl::BarrierAll);
+        signExtendAtomicResult(nbytes, signExtend, result);
     }
 
     template <typename T>
@@ -1834,10 +1907,33 @@ class MacroAssemblerCompat : public vixl::MacroAssembler
     }
 
     template <typename T>
-    void atomicFetchOp(int nbytes, bool signExtend, AtomicOp op, const Register& value,
+    void atomicFetchOp(unsigned nbytes, bool signExtend, AtomicOp op, Register value,
                        const T& address, Register temp, Register output)
     {
-        MOZ_CRASH("atomicFetchOp");
+        vixl::UseScratchRegisterScope temps(this);
+        const ARMRegister base = temps.AcquireX();
+        computeEffectiveAddress(address, base.asUnsized());
+        const ARMRegister status = temps.AcquireW();
+        const ARMRegister result(output, 32);
+        const ARMRegister operand(value, 32);
+        const ARMRegister replacement(temp, 32);
+        const MemOperand mem(base);
+        Label retry;
+
+        Dmb(vixl::InnerShareable, vixl::BarrierAll);
+        bind(&retry);
+        loadExclusive32(nbytes, result, mem);
+        switch (op) {
+          case AtomicFetchAddOp: Add(replacement, result, operand); break;
+          case AtomicFetchSubOp: Sub(replacement, result, operand); break;
+          case AtomicFetchAndOp: And(replacement, result, operand); break;
+          case AtomicFetchOrOp:  Orr(replacement, result, operand); break;
+          case AtomicFetchXorOp: Eor(replacement, result, operand); break;
+        }
+        storeExclusive32(nbytes, status, replacement, mem);
+        Cbnz(status, &retry);
+        Dmb(vixl::InnerShareable, vixl::BarrierAll);
+        signExtendAtomicResult(nbytes, signExtend, result);
     }
 
     template <typename T>
@@ -1851,6 +1947,18 @@ class MacroAssemblerCompat : public vixl::MacroAssembler
     }
 
   public:
+    template <typename T>
+    void atomicFetchOpToTypedIntArray(Scalar::Type type, AtomicOp op, Register value,
+                                     const T& address, Register temp, Register outTemp,
+                                     AnyRegister output)
+    {
+        Register result = type == Scalar::Uint32 ? outTemp : output.gpr();
+        bool signExtend = type == Scalar::Int8 || type == Scalar::Int16;
+        atomicFetchOp(Scalar::byteSize(type), signExtend, op, value, address, temp, result);
+        if (type == Scalar::Uint32)
+            convertUInt32ToDouble(result, output.fpu());
+    }
+
     // T in {Address,BaseIndex}
     // S in {Imm32,Register}
 
@@ -1880,16 +1988,16 @@ class MacroAssemblerCompat : public vixl::MacroAssembler
     }
     template <typename T>
     void atomicExchange32(const T& mem, Register value, Register output) {
-        MOZ_CRASH("atomicExchang32");
+        atomicExchange(4, false, mem, value, output);
     }
 
     template <typename T>
     void atomicExchange8ZeroExtend(const T& mem, Register value, Register output) {
-        MOZ_CRASH("atomicExchange8ZeroExtend");
+        atomicExchange(1, false, mem, value, output);
     }
     template <typename T>
     void atomicExchange8SignExtend(const T& mem, Register value, Register output) {
-        MOZ_CRASH("atomicExchange8SignExtend");
+        atomicExchange(1, true, mem, value, output);
     }
 
     template <typename T, typename S>
@@ -1928,11 +2036,11 @@ class MacroAssemblerCompat : public vixl::MacroAssembler
 
     template <typename T>
     void atomicExchange16ZeroExtend(const T& mem, Register value, Register output) {
-        MOZ_CRASH("atomicExchange16ZeroExtend");
+        atomicExchange(2, false, mem, value, output);
     }
     template <typename T>
     void atomicExchange16SignExtend(const T& mem, Register value, Register output) {
-        MOZ_CRASH("atomicExchange16SignExtend");
+        atomicExchange(2, true, mem, value, output);
     }
 
     template <typename T, typename S>

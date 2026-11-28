@@ -1449,3 +1449,25 @@ CodeGeneratorARM64::visitAtomicExchangeTypedArrayElement(LAtomicExchangeTypedArr
     }
 }
 
+
+
+void
+CodeGeneratorARM64::visitAtomicTypedArrayElementBinop(LAtomicTypedArrayElementBinop* lir)
+{
+    Register elements = ToRegister(lir->elements());
+    Register value = ToRegister(lir->value());
+    Register temp = ToRegister(lir->temp1());
+    Register outTemp = lir->temp2()->isBogusTemp() ? InvalidReg : ToRegister(lir->temp2());
+    AnyRegister output = ToAnyRegister(lir->output());
+    Scalar::Type type = lir->mir()->arrayType();
+    AtomicOp op = lir->mir()->operation();
+    int32_t width = Scalar::byteSize(type);
+
+    if (lir->index()->isConstant()) {
+        Address address(elements, ToInt32(lir->index()) * width);
+        masm.atomicFetchOpToTypedIntArray(type, op, value, address, temp, outTemp, output);
+    } else {
+        BaseIndex address(elements, ToRegister(lir->index()), ScaleFromElemWidth(width));
+        masm.atomicFetchOpToTypedIntArray(type, op, value, address, temp, outTemp, output);
+    }
+}
