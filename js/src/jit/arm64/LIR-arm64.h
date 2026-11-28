@@ -351,20 +351,40 @@ class LMulI : public LBinaryMath<0>
     }
 };
 
-class LUDiv : public LBinaryMath<0>
+class LUDiv : public LBinaryMath<1>
 {
   public:
     LIR_HEADER(UDiv);
+
+    LUDiv(const LAllocation& lhs, const LAllocation& rhs, const LDefinition& scratch) {
+        setOperand(0, lhs);
+        setOperand(1, rhs);
+        setTemp(0, scratch);
+    }
+
+    const LDefinition* scratch() {
+        return getTemp(0);
+    }
 
     MDiv* mir() {
         return mir_->toDiv();
     }
 };
 
-class LUMod : public LBinaryMath<0>
+class LUMod : public LBinaryMath<1>
 {
   public:
     LIR_HEADER(UMod);
+
+    LUMod(const LAllocation& lhs, const LAllocation& rhs, const LDefinition& scratch) {
+        setOperand(0, lhs);
+        setOperand(1, rhs);
+        setTemp(0, scratch);
+    }
+
+    const LDefinition* scratch() {
+        return getTemp(0);
+    }
 
     MMod* mir() {
         return mir_->toMod();
