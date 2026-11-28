@@ -56,16 +56,11 @@ class MacroAssemblerCompat : public vixl::MacroAssembler
 
   protected:
     bool enoughMemory_;
-    uint32_t framePushed_;
 
     MacroAssemblerCompat()
       : vixl::MacroAssembler(),
-        enoughMemory_(true),
-        framePushed_(0)
+        enoughMemory_(true)
     { }
-
-  protected:
-    MoveResolver moveResolver_;
 
   public:
     bool oom() const {
@@ -213,36 +208,16 @@ class MacroAssemblerCompat : public vixl::MacroAssembler
         vixl::MacroAssembler::Pop(ARMRegister(f.code(), 64));
     }
 
-    void implicitPop(uint32_t args) {
-        MOZ_ASSERT(args % sizeof(intptr_t) == 0);
-        adjustFrame(-args);
-    }
-    void Pop(ARMRegister r) {
-        vixl::MacroAssembler::Pop(r);
-        adjustFrame(- r.size() / 8);
-    }
-    // FIXME: This is the same on every arch.
-    // FIXME: If we can share framePushed_, we can share this.
-    // FIXME: Or just make it at the highest level.
-    CodeOffset PushWithPatch(ImmWord word) {
-        framePushed_ += sizeof(word.value);
-        return pushWithPatch(word);
-    }
-    CodeOffset PushWithPatch(ImmPtr ptr) {
-        return PushWithPatch(ImmWord(uintptr_t(ptr.value)));
+    void Pop(ARMRegister reg) {
+        vixl::MacroAssembler::Pop(reg);
+        adjustFrame(-int32_t(reg.size() / 8));
     }
 
-    uint32_t framePushed() const {
-        return framePushed_;
-    }
-    void adjustFrame(int32_t diff) {
-        setFramePushed(framePushed_ + diff);
-    }
+  private:
+    void adjustFrame(int32_t diff);
+    uint32_t asMasmFramePushed() const;
 
-    void setFramePushed(uint32_t framePushed) {
-        framePushed_ = framePushed;
-    }
-
+  public:
     void freeStack(Register amount) {
         vixl::MacroAssembler::Drop(Operand(ARMRegister(amount, 64)));
     }
@@ -2282,7 +2257,7 @@ class MacroAssemblerCompat : public vixl::MacroAssembler
 
   protected:
     bool buildOOLFakeExitFrame(void* fakeReturnAddr) {
-        uint32_t descriptor = MakeFrameDescriptor(framePushed(), JitFrame_IonJS,
+        uint32_t descriptor = MakeFrameDescriptor(asMasmFramePushed(), JitFrame_IonJS,
                                                   ExitFrameLayout::Size());
         Push(Imm32(descriptor));
         Push(ImmPtr(fakeReturnAddr));

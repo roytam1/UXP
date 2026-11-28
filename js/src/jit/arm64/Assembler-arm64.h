@@ -313,11 +313,7 @@ class Assembler : public vixl::Assembler
         return 4;
     }
 
-    static void PatchWrite_NearCall(CodeLocationLabel start, CodeLocationLabel toCall) {
-        Instruction* dest = (Instruction*)start.raw();
-        bl(dest, (toCall.raw() - start.raw()) / vixl::kInstructionSize);
-
-    }
+    static void PatchWrite_NearCall(CodeLocationLabel start, CodeLocationLabel toCall);
     static void PatchDataWithValueCheck(CodeLocationLabel label,
                                         PatchedImmPtr newValue,
                                         PatchedImmPtr expected);

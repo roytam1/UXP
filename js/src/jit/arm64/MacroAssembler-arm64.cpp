@@ -59,6 +59,18 @@ MacroAssemblerCompat::asMasm() const
     return *static_cast<const js::jit::MacroAssembler*>(this);
 }
 
+void
+MacroAssemblerCompat::adjustFrame(int32_t diff)
+{
+    asMasm().adjustFrame(diff);
+}
+
+uint32_t
+MacroAssemblerCompat::asMasmFramePushed() const
+{
+    return asMasm().framePushed();
+}
+
 vixl::MacroAssembler&
 MacroAssemblerCompat::asVIXL()
 {

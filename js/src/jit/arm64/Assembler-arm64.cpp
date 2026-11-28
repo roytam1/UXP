@@ -274,7 +274,7 @@ Assembler::bind(RepatchLabel* label)
     int branchOffset = label->offset();
     Instruction* inst = getInstructionAt(BufferOffset(branchOffset));
     ptrdiff_t distance = nextOffset().getOffset() - branchOffset;
-    inst->SetImmPCOffsetTarget(inst + distance / vixl::kInstructionSize);
+    inst->SetImmPCOffsetTarget(inst->InstructionAtOffset(distance));
 }
 
 void
@@ -367,6 +367,17 @@ PatchJump(CodeLocationJump& jump_, CodeLocationLabel label, ReprotectCode reprot
         vixl::Assembler::br(branch, ARMRegister::XRegFromCode(load->Rt()));
         AutoFlushICache::flush(uintptr_t(branch), vixl::kInstructionSize);
     }
+}
+
+void
+Assembler::PatchWrite_NearCall(CodeLocationLabel start, CodeLocationLabel toCall)
+{
+    auto* inst = reinterpret_cast<Instruction*>(start.raw());
+    ptrdiff_t distance = toCall.raw() - start.raw();
+    MOZ_RELEASE_ASSERT(distance % vixl::kInstructionSize == 0);
+    MOZ_RELEASE_ASSERT(vixl::is_int26(distance / vixl::kInstructionSize));
+    bl(inst, distance / vixl::kInstructionSize);
+    AutoFlushICache::flush(uintptr_t(inst), vixl::kInstructionSize);
 }
 
 void
