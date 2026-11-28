@@ -643,10 +643,8 @@ MacroAssembler::callWithABIPre(uint32_t* stackAdjust, bool callFromWasm)
     MOZ_ASSERT(inCall_);
     uint32_t stackForCall = abiArgs_.stackBytesConsumedSoFar();
 
-    // ARM64 /really/ wants the stack to always be aligned.  Since we're already tracking it
-    // getting it aligned for an abi call is pretty easy.
     MOZ_ASSERT(dynamicAlignment_);
-    stackForCall += ComputeByteAlignment(stackForCall, StackAlignment);
+    stackForCall += ComputeByteAlignment(stackForCall, ABIStackAlignment);
     *stackAdjust = stackForCall;
     reserveStack(*stackAdjust);
     {
