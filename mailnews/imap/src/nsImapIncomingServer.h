@@ -117,6 +117,8 @@ private:
   bool              m_userAuthenticated;
   bool              mDoingSubscribeDialog;
   bool              mDoingLsub;
+  uint32_t          mPendingSubscribeCount;
+  bool              mPendingSubscribeRediscover;
   bool              m_shuttingDown;
 
   mozilla::Mutex mLock;
