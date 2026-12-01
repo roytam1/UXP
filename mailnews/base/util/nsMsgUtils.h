@@ -302,6 +302,14 @@ NS_MSG_BASE uint64_t ParseUint64Str(const char *str);
  */
 NS_MSG_BASE nsresult MsgDetectCharsetFromFile(nsIFile *aFile, nsACString &aCharset);
 
+/**
+ * Populates aUserAgent according to mailnews.headers.sendUserAgent:
+ * 0 = none, 1 = full User-Agent, 2 = minimal (app name), 3 = app name/version.
+ *
+ * @param[out] aUserAgent  The resulting user agent string (empty if disabled).
+ */
+NS_MSG_BASE void MsgGetUserAgentString(nsACString &aUserAgent);
+
 /*
  * Converts a buffer to plain text. Some conversions may
  * or may not work with certain end charsets which is why we

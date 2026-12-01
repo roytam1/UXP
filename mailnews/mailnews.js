@@ -23,6 +23,15 @@ pref("mail.override_list_reply_to", true);
 // is displayed in the message pane or not...
 pref("mailnews.headers.showUserAgent",       false);
 
+// hidden pref for controlling how the user agent string
+// value for the header is sent.
+// 0 = none
+// 1 = full User-Agent
+// 2 = minimal User-Agent (app name)
+// 3 = minimal User-Agent (app name/version)
+pref("mailnews.headers.sendUserAgent",       3);
+pref("mailnews.headers.useXMailer",          true);
+
 // hidden pref for controlling if the organization string
 // is displayed in the message pane or not...
 pref("mailnews.headers.showOrganization",    false);

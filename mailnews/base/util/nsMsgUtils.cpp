@@ -26,6 +26,9 @@
 #include "prmem.h"
 #include "nsNetCID.h"
 #include "nsIIOService.h"
+#include "nsIHttpProtocolHandler.h"
+#include "nsIXULAppInfo.h"
+#include "mozilla/Preferences.h"
 #include "nsIRDFService.h"
 #include "nsIMimeConverter.h"
 #include "nsMsgMimeCID.h"
@@ -2517,4 +2520,35 @@ nsAutoCString MsgExtractQueryPart(nsAutoCString spec, const char* queryToExtract
     queryPart.Assign(Substring(spec, queryIndex, queryEnd - queryIndex));
   }
   return queryPart;
+}
+
+NS_MSG_BASE void MsgGetUserAgentString(nsACString &aUserAgent)
+{
+  aUserAgent.Truncate();
+  int32_t sendUserAgent = mozilla::Preferences::GetInt("mailnews.headers.sendUserAgent", 3);
+  if (sendUserAgent == 1) {
+    nsresult rv;
+    nsCOMPtr<nsIHttpProtocolHandler> pHTTPHandler =
+      do_GetService(NS_NETWORK_PROTOCOL_CONTRACTID_PREFIX "http", &rv);
+    if (NS_SUCCEEDED(rv) && pHTTPHandler) {
+      pHTTPHandler->GetUserAgent(aUserAgent);
+    }
+  } else if (sendUserAgent == 2 || sendUserAgent == 3) {
+    nsCOMPtr<nsIXULAppInfo> appInfo = do_GetService("@mozilla.org/xre/app-info;1");
+    if (appInfo) {
+      nsAutoCString userAgentName;
+      appInfo->GetName(userAgentName);
+      if (sendUserAgent == 2) {
+        aUserAgent.Assign(userAgentName);
+      } else {
+        nsAutoCString userAgentVersion;
+        appInfo->GetVersion(userAgentVersion);
+        if (!userAgentName.IsEmpty() && !userAgentVersion.IsEmpty()) {
+          aUserAgent.Assign(userAgentName);
+          aUserAgent.Append('/');
+          aUserAgent.Append(userAgentVersion);
+        }
+      }
+    }
+  }
 }
