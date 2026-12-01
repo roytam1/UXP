@@ -67,7 +67,10 @@ EXTRA_JS_MODULES += [
 if CONFIG['MOZ_MAILNEWS_OAUTH2']:
     EXTRA_JS_MODULES += [
         'OAuth2.jsm',
+        'OAuth2CustomDetails.jsm',
+        'OAuth2PageGenerator.jsm',
         'OAuth2Providers.jsm',
+        'OAuth2Request.jsm',
     ]
 
 LOCAL_INCLUDES += [

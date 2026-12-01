@@ -81,6 +81,9 @@ messenger.jar:
 #endif
     content/messenger/msgSynchronize.xul                                       (base/content/msgSynchronize.xul)
     content/messenger/msgSynchronize.js                                        (base/content/msgSynchronize.js)
+    content/messenger/oauth2Prompt.xul                                         (base/content/oauth2Prompt.xul)
+    content/messenger/oauth2Prompt.js                                          (base/content/oauth2Prompt.js)
+    content/messenger/oauth2Prompt.css                                         (base/content/oauth2Prompt.css)
     content/messenger/folderProps.xul                                          (base/content/folderProps.xul)
     content/messenger/folderProps.js                                           (base/content/folderProps.js)
     content/messenger/folderWidgets.xml                                        (base/content/folderWidgets.xml)

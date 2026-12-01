@@ -1013,14 +1013,21 @@ EmailConfigWizard.prototype =
 #ifdef MOZ_MAILNEWS_OAUTH2
      var config = this.getUserConfig();
 
-     // If the hostname supports OAuth2 and imap is enabled, enable OAuth2.
-     let iDetails = OAuth2Providers.getHostnameDetails(config.incoming.hostname);
+     // If the hostname supports OAuth2 and imap/pop3 is enabled, enable OAuth2.
+     let inType = e("incoming_protocol").value == 1 ? "imap" : "pop3";
+     let iDetails = OAuth2Providers.getHostnameDetails(
+       config.incoming.hostname,
+       inType,
+       config.incoming.username
+     );
      gEmailWizardLogger.info("OAuth2 details for incoming hostname " +
                              config.incoming.hostname + " is " + iDetails);
-     e("in-authMethod-oauth2").hidden = !(iDetails && e("incoming_protocol").value == 1);
+     e("in-authMethod-oauth2").hidden = !iDetails;
      if (!e("in-authMethod-oauth2").hidden) {
-       config.oauthSettings = {};
-       [config.oauthSettings.issuer, config.oauthSettings.scope] = iDetails;
+       config.oauthSettings = {
+         issuer: iDetails.issuer,
+         scope: iDetails.allScopes,
+       };
        // oauthsettings are not stored nor changable in the user interface, so just
        // store them in the base configuration.
        this._currentConfig.oauthSettings = config.oauthSettings;
@@ -1035,14 +1042,20 @@ EmailConfigWizard.prototype =
 #ifdef MOZ_MAILNEWS_OAUTH2
      var config = this.getUserConfig();
 
-     // If the hostname supports OAuth2 and imap is enabled, enable OAuth2.
-     let oDetails = OAuth2Providers.getHostnameDetails(config.outgoing.hostname);
+     // If the hostname supports OAuth2, enable OAuth2.
+     let oDetails = OAuth2Providers.getHostnameDetails(
+       config.outgoing.hostname,
+       "smtp",
+       config.outgoing.username
+     );
      gEmailWizardLogger.info("OAuth2 details for outgoing hostname " +
                              config.outgoing.hostname + " is " + oDetails);
      e("out-authMethod-oauth2").hidden = !oDetails;
      if (!e("out-authMethod-oauth2").hidden) {
-       config.oauthSettings = {};
-       [config.oauthSettings.issuer, config.oauthSettings.scope] = oDetails;
+       config.oauthSettings = {
+         issuer: oDetails.issuer,
+         scope: oDetails.allScopes,
+       };
        // oauthsettings are not stored nor changable in the user interface, so just
        // store them in the base configuration.
        this._currentConfig.oauthSettings = config.oauthSettings;
