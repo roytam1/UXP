@@ -1615,15 +1615,21 @@ nsMsgAccountManager::CleanupOnExit()
         folder = do_QueryInterface(root);
         if (folder)
         {
-          nsCString passwd;
-          bool serverRequiresPasswordForAuthentication = true;
           bool isImap = type.EqualsLiteral("imap");
+          bool supportsImapCleanup = isImap;
           if (isImap)
           {
+            bool serverRequiresPasswordForAuthentication = true;
+            nsCString password;
+            int32_t authMethod = 0;
             server->GetServerRequiresPasswordForBiff(&serverRequiresPasswordForAuthentication);
-            server->GetPassword(passwd);
+            server->GetPassword(password);
+            server->GetAuthMethod(&authMethod);
+            supportsImapCleanup = (!serverRequiresPasswordForAuthentication ||
+                                   !password.IsEmpty() ||
+                                   authMethod == nsMsgAuthMethod::OAuth2);
           }
-          if (!isImap || (isImap && (!serverRequiresPasswordForAuthentication || !passwd.IsEmpty())))
+          if (!isImap || supportsImapCleanup)
           {
             nsCOMPtr<nsIUrlListener> urlListener;
             nsCOMPtr<nsIMsgAccountManager> accountManager =

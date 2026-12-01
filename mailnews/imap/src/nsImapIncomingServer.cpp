@@ -965,7 +965,14 @@ nsImapIncomingServer::PerformExpand(nsIMsgWindow *aMsgWindow)
   NS_ENSURE_SUCCESS(rv, rv);
 
   if (password.IsEmpty())
-    return NS_OK;
+  {
+    nsMsgAuthMethodValue authMethod = 0;
+    GetAuthMethod(&authMethod);
+    if (authMethod != nsMsgAuthMethod::OAuth2)
+    {
+      return NS_OK;
+    }
+  }
 
   rv = ResetFoldersToUnverified(nullptr);
 
