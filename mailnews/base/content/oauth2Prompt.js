@@ -50,10 +50,31 @@ function onLoad() {
   let dialog = document.documentElement;
   let acceptBtn = dialog.getButton("accept");
   acceptBtn.label = bundle.GetStringFromName("oauthPromptLaunchButton");
+  let copyBtn = dialog.getButton("extra1");
+  copyBtn.label = bundle.GetStringFromName("oauthPromptCopyButton");
 
   if (gRequest) {
     gRequest.promptWindow = window;
   }
+}
+
+function onCopyURL() {
+  if (!gRequest || !gRequest._authEndpointURL) {
+    return;
+  }
+
+  let clipboard = Components.classes["@mozilla.org/widget/clipboardhelper;1"]
+    .getService(Components.interfaces.nsIClipboardHelper);
+  clipboard.copyString(gRequest._authEndpointURL.href);
+
+  let bundle = getBundle();
+  let statusRow = document.getElementById("statusRow");
+  let spinner = document.getElementById("statusSpinner");
+  let statusEl = document.getElementById("statusText");
+  spinner.hidden = false;
+  statusEl.textContent = bundle.GetStringFromName("oauthPromptCopied");
+  statusRow.hidden = false;
+  window.sizeToContent();
 }
 
 function onLaunchBrowser() {

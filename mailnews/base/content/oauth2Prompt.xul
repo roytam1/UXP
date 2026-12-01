@@ -8,9 +8,10 @@
 
 <dialog id="oauth2PromptDialog"
         xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
-        buttons="accept,cancel"
+        buttons="accept,cancel,extra1"
         onload="onLoad();"
         ondialogaccept="return onLaunchBrowser();"
+        ondialogextra1="onCopyURL();"
         ondialogcancel="return onCancel();">
 
   <script type="application/javascript"
