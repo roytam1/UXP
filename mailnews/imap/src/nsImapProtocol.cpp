@@ -5730,7 +5730,7 @@ void nsImapProtocol::ResetAuthMethods()
   m_failedAuthMethods = 0;
 }
 
-nsresult nsImapProtocol::SendDataParseIMAPandCheckForNewMail(const char *aData, const char *aCommand)
+nsresult nsImapProtocol::SendAuthData(const char *aData, const char *aCommand)
 {
   nsresult rv;
   bool isResend = false;
@@ -5926,7 +5926,7 @@ nsresult nsImapProtocol::AuthLogin(const char *userName, const nsCString &passwo
       PR_snprintf(m_dataOutputBuf, OUTPUT_BUFFER_SIZE, "%s" CRLF, base64Str);
       PR_Free(base64Str);
 
-      rv = SendDataParseIMAPandCheckForNewMail(m_dataOutputBuf, currentCommand);
+      rv = SendAuthData(m_dataOutputBuf, currentCommand);
     } // if the last command succeeded
   } // if auth plain capability
   else if (flag & kHasAuthLoginCapability)
@@ -5978,7 +5978,7 @@ nsresult nsImapProtocol::AuthLogin(const char *userName, const nsCString &passwo
     command.Append(correctedPassword);
     command.Append("\"" CRLF);
 
-    rv = SendDataParseIMAPandCheckForNewMail(command.get(), nullptr);
+    rv = SendAuthData(command.get(), nullptr);
   }
 #ifdef MOZ_MAILNEWS_OAUTH2
   else if (flag & kHasXOAuth2Capability)
@@ -6004,9 +6004,8 @@ nsresult nsImapProtocol::AuthLogin(const char *userName, const nsCString &passwo
     command += " AUTHENTICATE XOAUTH2 ";
     command += base64Str;
     command += CRLF;
-    rv = SendData(command.get(), true /* suppress logging */);
-    NS_ENSURE_SUCCESS(rv, rv);
-    ParseIMAPandCheckForNewMail();
+
+    rv = SendAuthData(command.get(), nullptr);
   }
 #endif
   else if (flag & kHasAuthNoneCapability)
