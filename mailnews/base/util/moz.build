@@ -69,6 +69,7 @@ if CONFIG['MOZ_MAILNEWS_OAUTH2']:
         'OAuth2.jsm',
         'OAuth2CustomDetails.jsm',
         'OAuth2PageGenerator.jsm',
+        'OAuth2ProviderData.jsm',
         'OAuth2Providers.jsm',
         'OAuth2Request.jsm',
     ]
