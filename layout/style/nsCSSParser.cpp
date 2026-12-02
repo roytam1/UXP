@@ -16448,12 +16448,19 @@ CSSParserImpl::ParseCalcTerm(nsCSSValue& aValue, uint32_t& aVariantMask)
   }
   // If we did the value parsing, we need to adjust aVariantMask to
   // reflect which option we took (see above).
-  if (aVariantMask & VARIANT_NUMBER) {
-    if (aValue.GetUnit() == eCSSUnit_Number) {
-      aVariantMask = VARIANT_NUMBER;
-    } else {
-      aVariantMask &= ~int32_t(VARIANT_NUMBER);
-    }
+  nsCSSUnit unit = aValue.GetUnit();
+  if (unit == eCSSUnit_Number) {
+    aVariantMask = VARIANT_NUMBER;
+  } else if (aValue.IsAngularUnit()) {
+    aVariantMask = VARIANT_ANGLE;
+  } else if (aValue.IsTimeUnit()) {
+    aVariantMask = VARIANT_TIME;
+  } else if (aValue.IsFrequencyUnit()) {
+    aVariantMask = VARIANT_FREQUENCY;
+  } else if (unit == eCSSUnit_Percent && !(aVariantMask & VARIANT_LENGTH)) {
+    aVariantMask = VARIANT_PERCENT;
+  } else if (aVariantMask & VARIANT_NUMBER) {
+    aVariantMask &= ~int32_t(VARIANT_NUMBER);
   }
   return true;
 }
