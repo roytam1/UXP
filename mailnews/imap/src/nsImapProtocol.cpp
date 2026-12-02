@@ -485,7 +485,6 @@ nsImapProtocol::nsImapProtocol() : nsMsgProtocol(nullptr),
   m_overRideUrlConnectionInfo = false;
   // m_dataOutputBuf is used by Send Data
   m_dataOutputBuf = (char *) PR_CALLOC(sizeof(char) * OUTPUT_BUFFER_SIZE);
-  m_allocatedSize = OUTPUT_BUFFER_SIZE;
 
   // used to buffer incoming data by ReadNextLine
   m_inputStreamBuffer = new nsMsgLineStreamBuffer(OUTPUT_BUFFER_SIZE, true /* allocate new lines */, false /* leave CRLFs on the returned string */);
@@ -684,11 +683,12 @@ static void SetSecurityCallbacksFromChannel(nsISocketTransport* aTrans, nsIChann
     aTrans->SetSecurityCallbacks(securityCallbacks);
 }
 
-// Setup With Url is intended to set up data which is held on a PER URL basis and not
-// a per connection basis. If you have data which is independent of the url we are currently
-// running, then you should put it in Initialize().
-// This is only ever called from the UI thread. It is called from LoadUrl, right
+// Setup With Url is intended to set up data which is held on a PER URL basis
+// and not a per connection basis. If you have data which is independent of the
+// url we are currently running, then you should put it in Initialize(). This is
+// only ever called from the UI thread. It is called from LoadImapUrl, right
 // before the url gets run - i.e., the url is next in line to run.
+// See also ReleaseUrlState(), which frees a bunch of the things set up in here.
 nsresult nsImapProtocol::SetupWithUrl(nsIURI * aURL, nsISupports* aConsumer)
 {
   nsresult rv = NS_ERROR_FAILURE;
@@ -2171,11 +2171,13 @@ bool nsImapProtocol::TryToRunUrlLocally(nsIURI *aURL, nsISupports *aConsumer)
 }
 
 
-// LoadImapUrl takes a url, initializes all of our url specific data by calling SetupUrl.
-// If we don't have a connection yet, we open the connection. Finally, we signal the
-// url to run monitor to let the imap main thread loop process the current url (it is waiting
-// on this monitor). There is a contract that the imap thread has already been started b4 we
-// attempt to load a url....
+// LoadImapUrl takes a url, initializes all of our url specific data by calling
+// SetupUrl. Finally, we signal the url to run monitor to let the imap main
+// thread loop process the current url (it is waiting on this monitor). There
+// is a contract that the imap thread has already been started before we
+// attempt to load a url...
+// LoadImapUrl() is called by nsImapIncomingServer to run a queued url on a free
+// connection.
 NS_IMETHODIMP nsImapProtocol::LoadImapUrl(nsIURI * aURL, nsISupports * aConsumer)
 {
   nsresult rv;
@@ -2184,8 +2186,11 @@ NS_IMETHODIMP nsImapProtocol::LoadImapUrl(nsIURI * aURL, nsISupports * aConsumer
 #ifdef DEBUG_bienvenu
     printf("loading url %s\n", aURL->GetSpecOrDefault().get());
 #endif
-    if (TryToRunUrlLocally(aURL, aConsumer))
+    // We might be able to fulfill the request locally (e.g. fetching a message
+    // which is already stored offline).
+    if (TryToRunUrlLocally(aURL, aConsumer)) {
       return NS_OK;
+    }
     m_urlInProgress = true;
     m_imapMailFolderSink = nullptr;
     rv = SetupWithUrl(aURL, aConsumer);

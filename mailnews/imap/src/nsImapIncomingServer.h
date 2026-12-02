@@ -107,11 +107,24 @@ private:
                             uint32_t folderFlag, nsCString &existingUri);
 
   nsCOMArray<nsIImapProtocol> m_connectionCache;
+
+  /**
+   * All requests waiting for a real connection.
+   * Each URL object holds a reference to the nsIImapMockChannel that
+   * represents the request.
+   */
   nsCOMArray<nsIImapUrl> m_urlQueue;
+
+  /**
+   * Consumers for the queued urls. The number of elements here should match
+   * that of m_urlQueue. So requests with no consumer should have a nullptr
+   * entry here.
+   */
+  nsTArray<nsISupports*> m_urlConsumers;
+
   nsCOMPtr<nsIStringBundle>	m_stringBundle;
   nsCOMArray<nsIMsgFolder> m_subscribeFolders; // used to keep folder resources around while subscribe UI is up.
   nsCOMArray<nsIMsgImapMailFolder> m_foldersToStat; // folders to check for new mail with Status
-  nsTArray<nsISupports*> m_urlConsumers;
   eIMAPCapabilityFlags          m_capability;
   nsCString         m_manageMailAccountUrl;
   bool              m_userAuthenticated;
