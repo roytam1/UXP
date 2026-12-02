@@ -101,7 +101,16 @@ public:
       Divide,
       Min,
       Max,
-      Clamp
+      Clamp,
+      Abs,
+      Sign,
+      RoundNearest,
+      RoundUp,
+      RoundDown,
+      RoundToZero,
+      Mod,
+      Rem,
+      Hypot
     };
 
     static already_AddRefed<CalcNode> CreateLeaf(nscoord aLength,

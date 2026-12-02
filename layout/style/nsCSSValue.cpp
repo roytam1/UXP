@@ -1079,8 +1079,29 @@ struct CSSValueSerializeCalcOps {
   {
     MOZ_ASSERT(aValue.GetUnit() == eCSSUnit_Percent ||
                aValue.IsLengthUnit() ||
+               aValue.IsAngularUnit() ||
+               aValue.IsTimeUnit() ||
+               aValue.IsFrequencyUnit() ||
                aValue.GetUnit() == eCSSUnit_Number,
                "unexpected unit");
+    if (nsCSSValue::IsFloatUnit(aValue.GetUnit())) {
+      float val = aValue.GetFloatValue();
+      if (!std::isfinite(val)) {
+        if (std::isnan(val)) {
+          mResult.AppendLiteral("NaN");
+        } else if (val < 0.0f) {
+          mResult.AppendLiteral("-infinity");
+        } else {
+          mResult.AppendLiteral("infinity");
+        }
+        if (aValue.GetUnit() != eCSSUnit_Number) {
+          mResult.AppendLiteral(" * ");
+          nsCSSValue unitOne(1.0f, aValue.GetUnit());
+          unitOne.AppendToString(mProperty, mResult, mValueSerialization);
+        }
+        return;
+      }
+    }
     aValue.AppendToString(mProperty, mResult, mValueSerialization);
   }
 
@@ -2337,6 +2358,16 @@ nsCSSValue::AppendToString(nsCSSPropertyID aProperty, nsAString& aResult,
     case eCSSUnit_Calc_Min:     break;
     case eCSSUnit_Calc_Max:     break;
     case eCSSUnit_Calc_Clamp:   break;
+    case eCSSUnit_Calc_Abs:     break;
+    case eCSSUnit_Calc_Sign:    break;
+    case eCSSUnit_Calc_Round_Nearest: break;
+    case eCSSUnit_Calc_Round_Up:      break;
+    case eCSSUnit_Calc_Round_Down:    break;
+    case eCSSUnit_Calc_Round_ToZero:  break;
+    case eCSSUnit_Calc_Mod:     break;
+    case eCSSUnit_Calc_Rem:     break;
+    case eCSSUnit_Calc_Hypot:   break;
+    case eCSSUnit_Calc_Atan2:   break;
     case eCSSUnit_Integer:      break;
     case eCSSUnit_Enumerated:   break;
     case eCSSUnit_EnumColor:             break;
@@ -2479,6 +2510,16 @@ nsCSSValue::SizeOfExcludingThis(mozilla::MallocSizeOf aMallocSizeOf) const
     case eCSSUnit_Calc_Min:
     case eCSSUnit_Calc_Max:
     case eCSSUnit_Calc_Clamp:
+    case eCSSUnit_Calc_Abs:
+    case eCSSUnit_Calc_Sign:
+    case eCSSUnit_Calc_Round_Nearest:
+    case eCSSUnit_Calc_Round_Up:
+    case eCSSUnit_Calc_Round_Down:
+    case eCSSUnit_Calc_Round_ToZero:
+    case eCSSUnit_Calc_Mod:
+    case eCSSUnit_Calc_Rem:
+    case eCSSUnit_Calc_Hypot:
+    case eCSSUnit_Calc_Atan2:
       break;
 
     // URL

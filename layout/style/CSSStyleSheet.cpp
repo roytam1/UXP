@@ -219,12 +219,18 @@ EvaluateMediaQueryTypedCalcLength(nsPresContext* aPresContext,
 
     case eCSSUnit_Calc_Min:
     case eCSSUnit_Calc_Max:
-    case eCSSUnit_Calc_Clamp: {
+    case eCSSUnit_Calc_Clamp:
+    case eCSSUnit_Calc_Abs:
+    case eCSSUnit_Calc_Sign:
+    case eCSSUnit_Calc_Round_Nearest:
+    case eCSSUnit_Calc_Round_Up:
+    case eCSSUnit_Calc_Round_Down:
+    case eCSSUnit_Calc_Round_ToZero:
+    case eCSSUnit_Calc_Mod:
+    case eCSSUnit_Calc_Rem:
+    case eCSSUnit_Calc_Hypot: {
       nsCSSValue::Array* array = aValue.GetArrayValue();
-      MOZ_ASSERT(aValue.GetUnit() != eCSSUnit_Calc_Clamp ||
-                 array->Count() == 3, "unexpected length");
-      MOZ_ASSERT(aValue.GetUnit() == eCSSUnit_Calc_Clamp ||
-                 array->Count() >= 1, "unexpected length");
+      MOZ_ASSERT(array->Count() >= 1, "unexpected length");
 
       MediaQueryTypedCalcLengthResult result;
       if (!EvaluateMediaQueryTypedCalcLength(aPresContext, array->Item(0),
@@ -246,6 +252,69 @@ EvaluateMediaQueryTypedCalcLength(nsPresContext* aPresContext,
         aResult.mExponent = result.mExponent;
         aResult.mValue = std::max(result.mValue,
                                   std::min(center.mValue, max.mValue));
+        return true;
+      }
+
+      if (aValue.GetUnit() == eCSSUnit_Calc_Abs) {
+        aResult.mExponent = result.mExponent;
+        aResult.mValue = std::abs(result.mValue);
+        return true;
+      }
+
+      if (aValue.GetUnit() == eCSSUnit_Calc_Sign) {
+        aResult.mExponent = 0;
+        aResult.mValue = result.mValue > 0.0 ? 1.0 : (result.mValue < 0.0 ? -1.0 : 0.0);
+        return true;
+      }
+
+      if (aValue.GetUnit() == eCSSUnit_Calc_Round_Nearest ||
+          aValue.GetUnit() == eCSSUnit_Calc_Round_Up ||
+          aValue.GetUnit() == eCSSUnit_Calc_Round_Down ||
+          aValue.GetUnit() == eCSSUnit_Calc_Round_ToZero ||
+          aValue.GetUnit() == eCSSUnit_Calc_Mod ||
+          aValue.GetUnit() == eCSSUnit_Calc_Rem) {
+        MediaQueryTypedCalcLengthResult rhs;
+        if (!EvaluateMediaQueryTypedCalcLength(aPresContext, array->Item(1),
+                                               rhs) ||
+            result.mExponent != rhs.mExponent) {
+          return false;
+        }
+        aResult.mExponent = result.mExponent;
+        if (rhs.mValue == 0.0) {
+          aResult.mValue = std::numeric_limits<double>::quiet_NaN();
+        } else if (aValue.GetUnit() == eCSSUnit_Calc_Mod) {
+          aResult.mValue = result.mValue - std::floor(result.mValue / rhs.mValue) * rhs.mValue;
+        } else if (aValue.GetUnit() == eCSSUnit_Calc_Rem) {
+          aResult.mValue = std::fmod(result.mValue, rhs.mValue);
+        } else {
+          double step = std::abs(rhs.mValue);
+          double q = result.mValue / step;
+          if (aValue.GetUnit() == eCSSUnit_Calc_Round_Up) {
+            aResult.mValue = std::ceil(q) * step;
+          } else if (aValue.GetUnit() == eCSSUnit_Calc_Round_Down) {
+            aResult.mValue = std::floor(q) * step;
+          } else if (aValue.GetUnit() == eCSSUnit_Calc_Round_ToZero) {
+            aResult.mValue = std::trunc(q) * step;
+          } else {
+            aResult.mValue = std::floor(q + 0.5) * step;
+          }
+        }
+        return true;
+      }
+
+      if (aValue.GetUnit() == eCSSUnit_Calc_Hypot) {
+        double sumSq = result.mValue * result.mValue;
+        for (uint32_t i = 1; i < array->Count(); ++i) {
+          MediaQueryTypedCalcLengthResult item;
+          if (!EvaluateMediaQueryTypedCalcLength(aPresContext, array->Item(i),
+                                                 item) ||
+              item.mExponent != result.mExponent) {
+            return false;
+          }
+          sumSq += item.mValue * item.mValue;
+        }
+        aResult.mExponent = result.mExponent;
+        aResult.mValue = std::sqrt(sumSq);
         return true;
       }
 

@@ -482,29 +482,39 @@ enum nsCSSUnit {
   eCSSUnit_Calc_Min     = 36,     // (nsCSSValue::Array*) min() node
   eCSSUnit_Calc_Max     = 37,     // (nsCSSValue::Array*) max() node
   eCSSUnit_Calc_Clamp   = 38,     // (nsCSSValue::Array*) clamp() node
+  eCSSUnit_Calc_Abs     = 39,     // (nsCSSValue::Array*) abs() node
+  eCSSUnit_Calc_Sign    = 40,     // (nsCSSValue::Array*) sign() node
+  eCSSUnit_Calc_Round_Nearest = 41, // (nsCSSValue::Array*) round(nearest, a, b)
+  eCSSUnit_Calc_Round_Up      = 42, // (nsCSSValue::Array*) round(up, a, b)
+  eCSSUnit_Calc_Round_Down    = 43, // (nsCSSValue::Array*) round(down, a, b)
+  eCSSUnit_Calc_Round_ToZero  = 44, // (nsCSSValue::Array*) round(to-zero, a, b)
+  eCSSUnit_Calc_Mod     = 45,     // (nsCSSValue::Array*) mod(a, b) node
+  eCSSUnit_Calc_Rem     = 46,     // (nsCSSValue::Array*) rem(a, b) node
+  eCSSUnit_Calc_Hypot   = 47,     // (nsCSSValue::Array*) hypot(...) node
+  eCSSUnit_Calc_Atan2   = 48,     // (nsCSSValue::Array*) atan2(y, x) node
 
-  eCSSUnit_URL          = 40,     // (nsCSSValue::URL*) value
-  eCSSUnit_Image        = 41,     // (nsCSSValue::Image*) value
-  eCSSUnit_Gradient     = 42,     // (nsCSSValueGradient*) value
-  eCSSUnit_TokenStream  = 43,     // (nsCSSValueTokenStream*) value
-  eCSSUnit_GridTemplateAreas   = 44,   // (GridTemplateAreasValue*)
+  eCSSUnit_URL          = 50,     // (nsCSSValue::URL*) value
+  eCSSUnit_Image        = 51,     // (nsCSSValue::Image*) value
+  eCSSUnit_Gradient     = 52,     // (nsCSSValueGradient*) value
+  eCSSUnit_TokenStream  = 53,     // (nsCSSValueTokenStream*) value
+  eCSSUnit_GridTemplateAreas   = 54,   // (GridTemplateAreasValue*)
                                        // for grid-template-areas
-  eCSSUnit_Revert       = 45,     // (SheetType) value is the current cascade origin
-  eCSSUnit_RevertLayer  = 46,     // (int32_t) packed cascade layer rollback data
+  eCSSUnit_Revert       = 55,     // (SheetType) value is the current cascade origin
+  eCSSUnit_RevertLayer  = 56,     // (int32_t) packed cascade layer rollback data
 
-  eCSSUnit_Pair         = 50,     // (nsCSSValuePair*) pair of values
-  eCSSUnit_Triplet      = 51,     // (nsCSSValueTriplet*) triplet of values
-  eCSSUnit_Rect         = 52,     // (nsCSSRect*) rectangle (four values)
-  eCSSUnit_List         = 53,     // (nsCSSValueList*) list of values
-  eCSSUnit_ListDep      = 54,     // (nsCSSValueList*) same as List
+  eCSSUnit_Pair         = 60,     // (nsCSSValuePair*) pair of values
+  eCSSUnit_Triplet      = 61,     // (nsCSSValueTriplet*) triplet of values
+  eCSSUnit_Rect         = 62,     // (nsCSSRect*) rectangle (four values)
+  eCSSUnit_List         = 63,     // (nsCSSValueList*) list of values
+  eCSSUnit_ListDep      = 64,     // (nsCSSValueList*) same as List
                                   //   but does not own the list
-  eCSSUnit_SharedList   = 55,     // (nsCSSValueSharedList*) same as list
+  eCSSUnit_SharedList   = 65,     // (nsCSSValueSharedList*) same as list
                                   //   but reference counted and shared
-  eCSSUnit_PairList     = 56,     // (nsCSSValuePairList*) list of value pairs
-  eCSSUnit_PairListDep  = 57,     // (nsCSSValuePairList*) same as PairList
+  eCSSUnit_PairList     = 66,     // (nsCSSValuePairList*) list of value pairs
+  eCSSUnit_PairListDep  = 67,     // (nsCSSValuePairList*) same as PairList
                                   //   but does not own the list
 
-  eCSSUnit_FontFamilyList = 58,   // (FontFamilyList*) value
+  eCSSUnit_FontFamilyList = 68,   // (FontFamilyList*) value
 
   eCSSUnit_Integer      = 70,     // (int) simple value
   eCSSUnit_Enumerated   = 71,     // (int) value has enumerated meaning
@@ -727,12 +737,12 @@ public:
   bool      IsTimeUnit() const  
     { return eCSSUnit_Seconds <= mUnit && mUnit <= eCSSUnit_Milliseconds; }
   bool      IsCalcUnit() const
-    { return eCSSUnit_Calc <= mUnit && mUnit <= eCSSUnit_Calc_Clamp; }
+    { return eCSSUnit_Calc <= mUnit && mUnit <= eCSSUnit_Calc_Atan2; }
 
   bool      UnitHasStringValue() const
     { return eCSSUnit_String <= mUnit && mUnit <= eCSSUnit_Element; }
   bool      UnitHasArrayValue() const
-    { return eCSSUnit_Array <= mUnit && mUnit <= eCSSUnit_Calc_Clamp; }
+    { return eCSSUnit_Array <= mUnit && mUnit <= eCSSUnit_Calc_Atan2; }
 
   // Checks for the nsCSSValue being of a particular type of color unit:
   //
