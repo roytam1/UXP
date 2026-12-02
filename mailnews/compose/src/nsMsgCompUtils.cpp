@@ -360,9 +360,7 @@ nsresult mime_generate_headers(nsIMsgCompFields *fields,
   nsAutoCString userAgentString;
   MsgGetUserAgentString(userAgentString);
   if (!userAgentString.IsEmpty()) {
-    bool useXMailer = mozilla::Preferences::GetBool("mailnews.headers.useXMailer", true);
-    const char *headerName = useXMailer ? "X-Mailer" : "User-Agent";
-    finalHeaders->SetUnstructuredHeader(headerName,
+    finalHeaders->SetUnstructuredHeader("X-Mailer",
       NS_ConvertUTF8toUTF16(userAgentString));
   }
 
