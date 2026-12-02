@@ -5691,7 +5691,8 @@ nsresult nsMsgCompose::TagConvertible(nsIDOMElement *node,  int32_t *_retval)
     return rv;
 }
 
-nsresult nsMsgCompose::_NodeTreeConvertible(nsIDOMElement *node, int32_t *_retval)
+NS_IMETHODIMP
+nsMsgCompose::NodeTreeConvertible(nsIDOMElement *node, int32_t *_retval)
 {
     NS_ENSURE_TRUE(node && _retval, NS_ERROR_NULL_POINTER);
 
@@ -5724,7 +5725,7 @@ nsresult nsMsgCompose::_NodeTreeConvertible(nsIDOMElement *node, int32_t *_retva
             nsCOMPtr<nsIDOMElement> domElement = do_QueryInterface(pItem);
             if (domElement) {
               int32_t curresult;
-              rv = _NodeTreeConvertible(domElement, &curresult);
+              rv = NodeTreeConvertible(domElement, &curresult);
 
               if (NS_SUCCEEDED(rv) && curresult > result)
                 result = curresult;
@@ -5755,7 +5756,7 @@ nsMsgCompose::BodyConvertible(int32_t *_retval)
     if (NS_FAILED(rv) || !rootElement)
       return rv;
 
-    return _NodeTreeConvertible(rootElement, _retval);
+    return NodeTreeConvertible(rootElement, _retval);
 }
 
 NS_IMETHODIMP
