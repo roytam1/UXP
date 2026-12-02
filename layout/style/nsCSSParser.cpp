@@ -9514,8 +9514,23 @@ CSSParserImpl::ParseColorOpacityAndCloseParen(float& aOpacity,
     return false;
   }
 
-  // eCSSToken_Number or eCSSToken_Percentage.
-  if (mToken.mType != eCSSToken_Number && mToken.mType != eCSSToken_Percentage) {
+  // eCSSToken_Number, eCSSToken_Percentage, or calc().
+  float value;
+  if (mToken.mType == eCSSToken_Number || mToken.mType == eCSSToken_Percentage) {
+    value = mToken.mNumber;
+  } else if (IsCalcFunctionToken(mToken)) {
+    nsCSSValue calcVal;
+    if (!ParseCalc(calcVal, VARIANT_NUMBER | VARIANT_PERCENT)) {
+      return false;
+    }
+    if (calcVal.GetUnit() == eCSSUnit_Percent) {
+      ReducePercentageCalcOps ops;
+      value = mozilla::css::ComputeCalc(calcVal, ops);
+    } else {
+      ReduceNumberCalcOps ops;
+      value = mozilla::css::ComputeCalc(calcVal, ops);
+    }
+  } else {
     REPORT_UNEXPECTED_TOKEN(PEExpectedNumberOrPercent);
     UngetToken();
     return false;
@@ -9526,13 +9541,13 @@ CSSParserImpl::ParseColorOpacityAndCloseParen(float& aOpacity,
     return false;
   }
 
-  if (mToken.mNumber < 0.0f) {
-    mToken.mNumber = 0.0f;
-  } else if (mToken.mNumber > 1.0f) {
-    mToken.mNumber = 1.0f;
+  if (value < 0.0f) {
+    value = 0.0f;
+  } else if (value > 1.0f) {
+    value = 1.0f;
   }
 
-  aOpacity = mToken.mNumber;
+  aOpacity = value;
   return true;
 }
 
