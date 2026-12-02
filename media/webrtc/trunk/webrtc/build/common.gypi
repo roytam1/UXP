@@ -381,6 +381,18 @@
           'WEBRTC_LINUX',
         ],
       }],
+      ['OS=="gnu"', {
+#        'conditions': [
+#          ['have_clock_monotonic==1', {
+#            'defines': [
+#              'WEBRTC_CLOCK_TYPE_REALTIME',
+#            ],
+#          }],
+#        ],
+        'defines': [
+          'WEBRTC_HURD',
+        ],
+      }],
       ['OS=="mac"', {
         'defines': [
           'WEBRTC_MAC',
@@ -487,6 +499,11 @@
                ],
              }]
            ],
+        }],
+        ['OS=="gnu"', {
+          'defines': [
+            'WEBRTC_HURD',
+          ],
         }],
         ['os_posix==1', {
           # For access to standard POSIXish features, use WEBRTC_POSIX instead
