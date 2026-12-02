@@ -75,6 +75,8 @@ const char16_t* errorStringNameForErrorCode(nsresult aCode)
       return u"startTlsFailed";
     case NS_ERROR_SMTP_PASSWORD_UNDEFINED:
       return u"smtpPasswordUndefined";
+    case NS_ERROR_SMTP_SEND_NOT_ALLOWED:
+      return u"smtpSendNotAllowed";
     case NS_ERROR_SMTP_TEMP_SIZE_EXCEEDED:
       return u"smtpTempSizeExceeded";
     case NS_ERROR_SMTP_PERM_SIZE_EXCEEDED_1:
