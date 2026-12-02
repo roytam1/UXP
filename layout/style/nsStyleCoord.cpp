@@ -150,6 +150,9 @@ nsStyleCoord::Calc::Resolve(nscoord aPercentageBasis) const
   if (mNode) {
     return ResolveCalcNode(*mNode, aPercentageBasis);
   }
+  if (!mHasPercent) {
+    return mLength;
+  }
   return mLength + NSToCoordFloorClamped(aPercentageBasis * mPercent);
 }
 

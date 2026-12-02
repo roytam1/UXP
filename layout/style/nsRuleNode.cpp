@@ -1002,7 +1002,7 @@ struct LengthPercentPairCalcOps : public css::NumbersAlreadyNormalizedOps
     }
 
     return result_type(NSCoordSaturatingMultiply(aValue2.mLength, aValue1),
-                       aValue1 * aValue2.mPercent,
+                       aValue2.mHasPercent ? aValue1 * aValue2.mPercent : 0.0f,
                        aValue2.mHasPercent);
   }
 
@@ -1034,7 +1034,7 @@ struct LengthPercentPairCalcOps : public css::NumbersAlreadyNormalizedOps
       return result_type(node.forget());
     }
     return result_type(NSCoordSaturatingMultiply(aValue1.mLength, aValue2),
-                       aValue1.mPercent * aValue2,
+                       aValue1.mHasPercent ? aValue1.mPercent * aValue2 : 0.0f,
                        aValue1.mHasPercent);
   }
 
