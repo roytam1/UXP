@@ -3762,8 +3762,11 @@ CSSLayerBlockRule::Type() const
 void
 CSSLayerBlockRule::GetCssTextImpl(nsAString& aCssText) const
 {
-  aCssText.AssignLiteral("@layer ");
-  aCssText.Append(mName);
+  aCssText.AssignLiteral("@layer");
+  if (!mName.IsEmpty()) {
+    aCssText.Append(' ');
+    aCssText.Append(mName);
+  }
   css::GroupRule::AppendRulesToCssText(aCssText);
 }
 

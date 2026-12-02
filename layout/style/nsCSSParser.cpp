@@ -6429,65 +6429,52 @@ CSSParserImpl::ParseLayerRule(RuleAppendFunc aAppendFunc, void* aProcessData)
   // followed by a "{", which indicates an anonymous layer.
   bool isStatement = false;
   if (tk->mType == eCSSToken_Ident) {
-    name.Assign(tk->mIdent);
-    path.AppendElement(tk->mIdent);
-
-    bool parsing = true;
-    bool expectIdent = false;
-    while (parsing) {
-      if (!GetToken(true)) {
+    for (;;) {
+      if (tk->mType != eCSSToken_Ident || IsReservedLayerIdent(tk->mIdent)) {
         return false;
       }
+      name.Assign(tk->mIdent);
+      path.AppendElement(tk->mIdent);
 
-      switch (tk->mType) {
-        case eCSSToken_Symbol: {
-          if ('.' == tk->mSymbol) {
-            expectIdent = true;
-            if (!name.IsEmpty()) {
-              name.Append(tk->mSymbol);
-              continue;
-            }
-            parsing = false;
-            break;
-          } else if (',' == tk->mSymbol || ';' == tk->mSymbol || '{' == tk->mSymbol) {
-            if (expectIdent) {
-              parsing = false;
-              break;
-            }
-            nameList.AppendElement(name);
-            pathList.AppendElement(path);
-            if ('{' == tk->mSymbol) {
-              if (nameList.Length() > 1) {
-                return false;
-              }
-              parsing = false;
-              break;
-            } else if (';' == tk->mSymbol) {
-              isStatement = true;
-              parsing = false;
-              break;
-            }
-            name.Truncate();
-            path.Clear();
-            expectIdent = true;
-            continue;
+      while (GetToken(false)) {
+        if (tk->mType == eCSSToken_Symbol && '.' == tk->mSymbol) {
+          if (!GetToken(false) ||
+              tk->mType != eCSSToken_Ident ||
+              IsReservedLayerIdent(tk->mIdent)) {
+            return false;
           }
-        }
-        case eCSSToken_Ident: {
-          expectIdent = false;
+          name.Append('.');
           name.Append(tk->mIdent);
           path.AppendElement(tk->mIdent);
+        } else {
+          UngetToken();
           break;
         }
-        default: {
+      }
+
+      nameList.AppendElement(name);
+      pathList.AppendElement(path);
+
+      if (!GetToken(true) || tk->mType != eCSSToken_Symbol) {
+        return false;
+      }
+      if ('{' == tk->mSymbol) {
+        if (nameList.Length() > 1) {
           return false;
         }
+        break;
+      } else if (';' == tk->mSymbol) {
+        isStatement = true;
+        break;
+      } else if (',' == tk->mSymbol) {
+        name.Truncate();
+        path.Clear();
+        if (!GetToken(true)) {
+          return false;
+        }
+      } else {
+        return false;
       }
-    }
-
-    if (expectIdent) {
-      UngetToken();
-      return false;
     }
   } else if (tk->mType == eCSSToken_Symbol) {
     if ('{' != tk->mSymbol) {
