@@ -1,0 +1,53 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>CSS Values 4 Math Functions Test</title>
+<style>
+  body { font-family: sans-serif; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
+  .box { border: 1px solid #888; padding: 6px; }
+  .bar { height: 16px; background: steelblue; margin: 4px 0; }
+</style>
+
+<div class="box" data-prop="width" data-style="width: calc(20px + 30px * 2)">calc(20px + 30px * 2) → 80px</div>
+<div class="box" data-prop="width" data-style="width: min(120px, 60px, 90px)">min(120px, 60px, 90px) → 60px</div>
+<div class="box" data-prop="width" data-style="width: max(40px, 90px, 60px)">max(40px, 90px, 60px) → 90px</div>
+<div class="box" data-prop="width" data-style="width: clamp(50px, 80px, 100px)">clamp(50px, 80px, 100px) → 80px</div>
+<div class="box" data-prop="width" data-style="width: clamp(100px, 80px, 50px)">clamp(100px, 80px, 50px) → 100px</div>
+<div class="box" data-prop="width" data-style="width: clamp(none, 80px, 50px)">clamp(none, 80px, 50px) → 50px</div>
+<div class="box" data-prop="width" data-style="width: clamp(100px, 80px, none)">clamp(100px, 80px, none) → 100px</div>
+<div class="box" data-prop="width" data-style="width: clamp(none, 80px, none)">clamp(none, 80px, none) → 80px</div>
+<div class="box" data-prop="width" data-style="width: calc(sin(90deg) * 100px)">sin(90deg) * 100px → 100px</div>
+<div class="box" data-prop="width" data-style="width: calc(cos(0deg) * 100px)">cos(0deg) * 100px → 100px</div>
+<div class="box" data-prop="width" data-style="width: calc(tan(45deg) * 100px)">tan(45deg) * 100px → 100px</div>
+<div class="box" data-prop="width" data-style="width: calc(pow(2, 6) * 1px)">pow(2, 6) * 1px → 64px</div>
+<div class="box" data-prop="width" data-style="width: calc(sqrt(100) * 10px)">sqrt(100) * 10px → 100px</div>
+<div class="box" data-prop="width" data-style="width: hypot(30px, 40px)">hypot(30px, 40px) → 50px</div>
+<div class="box" data-prop="width" data-style="width: calc(log(100, 10) * 50px)">log(100, 10) * 50px → 100px</div>
+<div class="box" data-prop="width" data-style="width: calc(exp(0) * 50px)">exp(0) * 50px → 50px</div>
+<div class="box" data-prop="width" data-style="width: abs(-75px)">abs(-75px) → 75px</div>
+<div class="box" data-prop="width" data-style="width: calc(sign(-10px) * -60px)">sign(-10px) * -60px → 60px</div>
+<div class="box" data-prop="width" data-style="width: round(nearest, 53px, 10px)">round(nearest, 53px, 10px) → 50px</div>
+<div class="box" data-prop="width" data-style="width: round(up, 51px, 10px)">round(up, 51px, 10px) → 60px</div>
+<div class="box" data-prop="width" data-style="width: round(down, 59px, 10px)">round(down, 59px, 10px) → 50px</div>
+<div class="box" data-prop="width" data-style="width: round(to-zero, -59px, 10px)">round(to-zero, -59px, 10px) → 0px</div>
+<div class="box" data-prop="width" data-style="width: mod(18px, 5px)">mod(18px, 5px) → 3px</div>
+<div class="box" data-prop="width" data-style="width: rem(18px, 5px)">rem(18px, 5px) → 3px</div>
+<div class="box" data-prop="width" data-style="width: calc(pi * 10px)">pi * 10px → ~31.4px</div>
+<div class="box" data-prop="width" data-style="width: calc(e * 10px)">e * 10px → ~27.2px</div>
+<div class="box" data-prop="transform" data-style="width: 40px; transform: rotate(asin(1))">rotate(asin(1)) → 90deg</div>
+<div class="box" data-prop="transform" data-style="width: 40px; transform: rotate(acos(0))">rotate(acos(0)) → 90deg</div>
+<div class="box" data-prop="transform" data-style="width: 40px; transform: rotate(atan(1))">rotate(atan(1)) → 45deg</div>
+<div class="box" data-prop="transform" data-style="width: 40px; transform: rotate(atan2(1, 1))">rotate(atan2(1, 1)) → 45deg</div>
+<div class="box" data-prop="zIndex" data-style="position: relative; z-index: calc(infinity)">z-index: calc(infinity) → 2147483647</div>
+<div class="box" data-prop="zIndex" data-style="position: relative; z-index: calc(NaN)">z-index: calc(NaN) → 0</div>
+
+<script>
+  for (const box of document.querySelectorAll(".box")) {
+    const bar = document.createElement("div");
+    bar.className = "bar";
+    bar.setAttribute("style", box.dataset.style);
+    box.appendChild(bar);
+    const out = document.createElement("code");
+    out.textContent = getComputedStyle(bar)[box.dataset.prop];
+    box.appendChild(out);
+  }
+</script>
