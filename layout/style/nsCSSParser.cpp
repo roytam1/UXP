@@ -4477,41 +4477,53 @@ CSSParserImpl::ParseImportRule(RuleAppendFunc aAppendFunc, void* aData)
   bool isAnonymousLayer = false;
   nsString layerName;
   nsTArray<nsString> layerPath;
-  if (GetToken(true)) {
-    if (mToken.mType == eCSSToken_Function &&
-        mToken.mIdent.LowerCaseEqualsLiteral("layer") &&
-        sCascadeLayersEnabled) {
-      if (!GetToken(true) ||
-          mToken.mType != eCSSToken_Ident ||
-          IsReservedLayerIdent(mToken.mIdent)) {
-        return false;
-      }
-      layerName.Append(mToken.mIdent);
-      layerPath.AppendElement(mToken.mIdent);
-      while (GetToken(false)) {
-        if (mToken.mType == eCSSToken_Symbol && '.' == mToken.mSymbol) {
-          if (!GetToken(false) ||
-              mToken.mType != eCSSToken_Ident ||
-              IsReservedLayerIdent(mToken.mIdent)) {
-            return false;
-          }
-          layerName.Append('.');
+  {
+    nsAutoCSSParserInputStateRestorer restorer(this);
+    if (GetToken(true)) {
+      if (mToken.mType == eCSSToken_Function &&
+          mToken.mIdent.LowerCaseEqualsLiteral("layer") &&
+          sCascadeLayersEnabled) {
+        bool validLayer = false;
+        if (GetToken(true) &&
+            mToken.mType == eCSSToken_Ident &&
+            !IsReservedLayerIdent(mToken.mIdent)) {
           layerName.Append(mToken.mIdent);
           layerPath.AppendElement(mToken.mIdent);
-        } else {
-          UngetToken();
-          break;
+          validLayer = true;
+          while (GetToken(false)) {
+            if (mToken.mType == eCSSToken_Symbol && '.' == mToken.mSymbol) {
+              if (!GetToken(false) ||
+                  mToken.mType != eCSSToken_Ident ||
+                  IsReservedLayerIdent(mToken.mIdent)) {
+                validLayer = false;
+                break;
+              }
+              layerName.Append('.');
+              layerName.Append(mToken.mIdent);
+              layerPath.AppendElement(mToken.mIdent);
+            } else {
+              UngetToken();
+              break;
+            }
+          }
+          if (validLayer && !ExpectSymbol(')', true)) {
+            validLayer = false;
+          }
         }
+        if (validLayer) {
+          restorer.DoNotRestore();
+        } else {
+          // Invalid layer() declaration: backtrack and let GatherMedia parse
+          // it as a <general-enclosed> media query.
+          layerName.Truncate();
+          layerPath.Clear();
+        }
+      } else if (mToken.mType == eCSSToken_Ident &&
+                 mToken.mIdent.LowerCaseEqualsLiteral("layer") &&
+                 sCascadeLayersEnabled) {
+        isAnonymousLayer = true;
+        restorer.DoNotRestore();
       }
-      if (!ExpectSymbol(')', true)) {
-        return false;
-      }
-    } else if (mToken.mType == eCSSToken_Ident &&
-               mToken.mIdent.LowerCaseEqualsLiteral("layer") &&
-               sCascadeLayersEnabled) {
-      isAnonymousLayer = true;
-    } else {
-      UngetToken();
     }
   }
 
