@@ -112,7 +112,7 @@ parent:
 
   async RemoveRequestContext(nsCString rcid);
 
-  async PAltDataOutputStream(nsCString type, PHttpChannel channel);
+  async PAltDataOutputStream(nsCString type, int64_t predictedSize, PHttpChannel channel);
 
 child:
   /*

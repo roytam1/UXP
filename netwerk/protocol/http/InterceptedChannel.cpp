@@ -202,7 +202,7 @@ InterceptedChannelChrome::NotifyController()
   // Intercepted responses should already be decoded.
   mChannel->SetApplyConversion(false);
 
-  nsresult rv = mSynthesizedCacheEntry->OpenOutputStream(0, getter_AddRefs(mResponseBody));
+  nsresult rv = mSynthesizedCacheEntry->OpenOutputStream(0, -1, getter_AddRefs(mResponseBody));
   NS_ENSURE_SUCCESS_VOID(rv);
 
   DoNotifyController();

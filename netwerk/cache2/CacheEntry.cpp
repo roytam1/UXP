@@ -217,7 +217,6 @@ CacheEntry::CacheEntry(const nsACString& aStorageID,
 , mState(NOTLOADED)
 , mRegistration(NEVERREGISTERED)
 , mWriter(nullptr)
-, mPredictedDataSize(0)
 , mUseCount(0)
 {
   LOG(("CacheEntry::CacheEntry [this=%p]", this));
@@ -1165,7 +1164,7 @@ nsresult CacheEntry::OpenInputStreamInternal(int64_t offset, const char *aAltDat
   return NS_OK;
 }
 
-NS_IMETHODIMP CacheEntry::OpenOutputStream(int64_t offset, nsIOutputStream * *_retval)
+NS_IMETHODIMP CacheEntry::OpenOutputStream(int64_t offset, int64_t predictedSize, nsIOutputStream * *_retval)
 {
   LOG(("CacheEntry::OpenOutputStream [this=%p]", this));
 
@@ -1175,18 +1174,26 @@ NS_IMETHODIMP CacheEntry::OpenOutputStream(int64_t offset, nsIOutputStream * *_r
 
   MOZ_ASSERT(mState > EMPTY);
 
+  if (mFile->EntryWouldExceedLimit(0, predictedSize, false)) {
+    LOG(("  entry would exceed size limit"));
+    return NS_ERROR_FILE_TOO_BIG;
+  }
+
   if (mOutputStream && !mIsDoomed) {
     LOG(("  giving phantom output stream"));
     mOutputStream.forget(_retval);
   }
   else {
     rv = OpenOutputStreamInternal(offset, _retval);
-    if (NS_FAILED(rv)) return rv;
+    if (NS_FAILED(rv)) {
+      return rv;
+    }
   }
 
   // Entry considered ready when writer opens output stream.
-  if (mState < READY)
+  if (mState < READY) {
     mState = READY;
+  }
 
   // Invoke any pending readers now.
   InvokeCallbacks();
@@ -1194,7 +1201,7 @@ NS_IMETHODIMP CacheEntry::OpenOutputStream(int64_t offset, nsIOutputStream * *_r
   return NS_OK;
 }
 
-NS_IMETHODIMP CacheEntry::OpenAlternativeOutputStream(const nsACString & type, nsIOutputStream * *_retval)
+NS_IMETHODIMP CacheEntry::OpenAlternativeOutputStream(const nsACString & type, int64_t predictedSize, nsIOutputStream * *_retval)
 {
   LOG(("CacheEntry::OpenAlternativeOutputStream [this=%p, type=%s]", this,
        PromiseFlatCString(type).get()));
@@ -1206,6 +1213,11 @@ NS_IMETHODIMP CacheEntry::OpenAlternativeOutputStream(const nsACString & type, n
   if (!mHasData || mState < READY || mOutputStream || mIsDoomed) {
     LOG(("  entry not in state to write alt-data"));
     return NS_ERROR_NOT_AVAILABLE;
+  }
+
+  if (mFile->EntryWouldExceedLimit(0, predictedSize, true)) {
+    LOG(("  entry would exceed size limit"));
+    return NS_ERROR_FILE_TOO_BIG;
   }
 
   nsCOMPtr<nsIOutputStream> stream;
@@ -1260,25 +1272,6 @@ nsresult CacheEntry::OpenOutputStreamInternal(int64_t offset, nsIOutputStream * 
   mHasData = true;
 
   stream.swap(*_retval);
-  return NS_OK;
-}
-
-NS_IMETHODIMP CacheEntry::GetPredictedDataSize(int64_t *aPredictedDataSize)
-{
-  *aPredictedDataSize = mPredictedDataSize;
-  return NS_OK;
-}
-NS_IMETHODIMP CacheEntry::SetPredictedDataSize(int64_t aPredictedDataSize)
-{
-  mPredictedDataSize = aPredictedDataSize;
-
-  if (!mSkipSizeCheck && CacheObserver::EntryIsTooBig(mPredictedDataSize, mUseDisk)) {
-    LOG(("CacheEntry::SetPredictedDataSize [this=%p] too big, dooming", this));
-    AsyncDoom(nullptr);
-
-    return NS_ERROR_FILE_TOO_BIG;
-  }
-
   return NS_OK;
 }
 
