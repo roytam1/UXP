@@ -647,10 +647,15 @@ void ForwardErrorCorrection::InitRecovery(const FecPacket* fec_packet,
   uint8_t protection_length[2];
   // Copy the protection length from the ULP header.
   memcpy(protection_length, &fec_packet->pkt->data[10], 2);
+  uint16_t protLength = ByteReader<uint16_t>::ReadBigEndian(protection_length);
+  if (protLength > kRtpHeaderSize) {
+    // Too large length, cap it to max allowed.
+    protLength = kRtpHeaderSize;
+  }
   // Copy FEC payload, skipping the ULP header.
   memcpy(&recovered->pkt->data[kRtpHeaderSize],
          &fec_packet->pkt->data[kFecHeaderSize + ulp_header_size],
-         ByteReader<uint16_t>::ReadBigEndian(protection_length));
+         protLength);
   // Copy the length recovery field.
   memcpy(recovered->length_recovery, &fec_packet->pkt->data[8], 2);
   // Copy the first 2 bytes of the FEC header.
