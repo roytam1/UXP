@@ -107,6 +107,7 @@ FeedItem.prototype =
   store: function()
   {
     // this.title and this.content contain HTML.
+    // We escape the title to avoid some potential misuse.
     // this.mUrl and this.contentBase contain plain text.
 
     let stored = false;
@@ -125,7 +126,7 @@ FeedItem.prototype =
       }
 
       let content = this.MESSAGE_TEMPLATE;
-      content = content.replace(/%TITLE%/, this.title);
+      content = content.replace(/%TITLE%/, this.htmlEscape(this.title));
       content = content.replace(/%BASE%/, this.htmlEscape(this.contentBase));
       content = content.replace(/%CONTENT%/, this.content);
       this.content = content;
