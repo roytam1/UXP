@@ -1106,63 +1106,110 @@ nsStyleSet::AssertNoCSSRules(nsRuleNode* aCurrLevelNode,
 }
 #endif
 
-static MOZ_ALWAYS_INLINE void
-TrackRuleNodeForCurrentOrigin(
-  nsRuleWalker* aRuleWalker,
-  nsRuleNode*& aLastRN,
-  nsTArray<nsRuleNode*>& aLastRNs,
-  nsTArray<bool>& aHaveImportantOriginRules,
-  bool& aHaveAnyImportantOriginRules)
+void
+OriginRuleState::Track(nsRuleWalker* aRuleWalker)
 {
-  aLastRN = aRuleWalker->CurrentNode();
-  aLastRNs.AppendElement(aLastRN);
+  mLastRN = aRuleWalker->CurrentNode();
+  mLastRNs.AppendElement(mLastRN);
 
   bool haveImportantRules = !aRuleWalker->GetCheckForImportantRules();
-  aHaveImportantOriginRules.AppendElement(haveImportantRules);
-  aHaveAnyImportantOriginRules =
-    aHaveAnyImportantOriginRules || haveImportantRules;
+  mHaveImportant.AppendElement(haveImportantRules);
+  mHaveAnyImportant = mHaveAnyImportant || haveImportantRules;
 }
 
-static MOZ_ALWAYS_INLINE void
-FileRulesFromAllChildProcessors(
-  nsCOMPtr<nsIStyleRuleProcessor> aParentProcessor,
-  nsIStyleRuleProcessor::EnumFunc aCollectorFunc,
-  RuleProcessorData* aData,
-  nsRuleWalker* aRuleWalker,
-  mozilla::SheetType aLevel,
-  nsRuleNode*& aLastRN,
-  nsTArray<nsRuleNode*>& aLastRNs,
-  nsTArray<bool>& aHaveImportantOriginRules,
-  bool& aHaveAnyImportantOriginRules,
-  bool skipOrigin)
+void
+OriginRuleState::AddImportant(nsStyleSet* aStyleSet,
+                              mozilla::SheetType aLevel,
+                              nsRuleNode* aPrevOriginRN,
+                              nsRuleWalker* aRuleWalker,
+                              bool aSetLayerIndex) const
 {
-  if (aParentProcessor && !skipOrigin) {
+  if (mHaveAnyImportant) {
+    for (uint32_t i = mLastRNs.Length(); i-- != 0; ) {
+      aRuleWalker->SetLevel(aLevel, true, false);
+      if (aSetLayerIndex) {
+        aRuleWalker->SetLayerIndex(i);
+      }
+      nsRuleNode* startRN = mLastRNs[i];
+      nsRuleNode* endRN = (i == 0) ? aPrevOriginRN : mLastRNs[i - 1];
+      if (mHaveImportant[i]) {
+        aStyleSet->AddImportantRules(startRN, endRN, aRuleWalker);
+      }
+#ifdef DEBUG
+      else {
+        aStyleSet->AssertNoImportantRules(startRN, endRN);
+      }
+#endif
+    }
+  }
+#ifdef DEBUG
+  else {
+    aStyleSet->AssertNoImportantRules(mLastRN, aPrevOriginRN);
+  }
+#endif
+}
+
+void
+OriginRuleState::FileRules(nsCOMPtr<nsIStyleRuleProcessor> aParentProcessor,
+                           nsIStyleRuleProcessor::EnumFunc aCollectorFunc,
+                           RuleProcessorData* aData,
+                           nsRuleWalker* aRuleWalker,
+                           mozilla::SheetType aLevel,
+                           bool aSkipOrigin,
+                           bool aAllowChildProcessors)
+{
+  if (aParentProcessor && !aSkipOrigin) {
     nsTArray<nsCOMPtr<nsIStyleRuleProcessor>>* processors =
-      aParentProcessor->GetChildRuleProcessors();
+      aAllowChildProcessors ? aParentProcessor->GetChildRuleProcessors()
+                            : nullptr;
     if (processors) {
       for (uint32_t i = 0; i < processors->Length(); i++) {
-        if (i > 0) {
+        if (!mLastRNs.IsEmpty()) {
           aRuleWalker->SetLevel(aLevel, false, true);
         }
-        aRuleWalker->SetLayerIndex(i);
+        aRuleWalker->SetLayerIndex(mLastRNs.Length());
         nsCOMPtr<nsIStyleRuleProcessor> processor = (*processors)[i];
         (*aCollectorFunc)(processor, aData);
-        TrackRuleNodeForCurrentOrigin(aRuleWalker,
-                                      aLastRN,
-                                      aLastRNs,
-                                      aHaveImportantOriginRules,
-                                      aHaveAnyImportantOriginRules);
+        Track(aRuleWalker);
       }
       return;
     }
+    if (!mLastRNs.IsEmpty()) {
+      aRuleWalker->SetLevel(aLevel, false, true);
+    }
     (*aCollectorFunc)(aParentProcessor, aData);
+    Track(aRuleWalker);
+    return;
   }
 
-  TrackRuleNodeForCurrentOrigin(aRuleWalker,
-                                aLastRN,
-                                aLastRNs,
-                                aHaveImportantOriginRules,
-                                aHaveAnyImportantOriginRules);
+  if (mLastRNs.IsEmpty()) {
+    Track(aRuleWalker);
+  }
+}
+
+void
+OriginRuleState::FileScopedRules(
+  const nsTArray<nsCOMPtr<nsIStyleRuleProcessor>>& aScopedProcessors,
+  nsIStyleRuleProcessor::EnumFunc aCollectorFunc,
+  RuleProcessorData* aData,
+  nsRuleWalker* aRuleWalker,
+  bool aSkipOrigin)
+{
+  if (!aSkipOrigin) {
+    // XXX: Scoped style sheets will add important rules from cascade
+    // layers in reverse order. Behavior for layers inside this isn't
+    // specced and isn't worth the additional complexity.
+    for (uint32_t i = 0; i < aScopedProcessors.Length(); i++) {
+      aRuleWalker->SetLevel(SheetType::ScopedDoc, false, true);
+      nsCSSRuleProcessor* processor =
+        static_cast<nsCSSRuleProcessor*>(aScopedProcessors[i].get());
+      aData->mScope = processor->GetScopeElement();
+      (*aCollectorFunc)(aScopedProcessors[i], aData);
+      Track(aRuleWalker);
+    }
+    aData->mScope = nullptr;
+  }
+  mLastRN = aRuleWalker->CurrentNode();
 }
 
 // Enumerate the rules in a way that cares about the order of the rules.
@@ -1200,36 +1247,22 @@ nsStyleSet::FileRules(nsIStyleRuleProcessor::EnumFunc aCollectorFunc,
   nsRuleNode* lastRestrictionRN = aRuleWalker->CurrentNode();
 
   aRuleWalker->SetLevel(SheetType::Agent, false, true);
-  nsRuleNode* lastAgentRN = nullptr;
-  nsTArray<nsRuleNode*> lastAgentRNs;
-  nsTArray<bool> haveImportantAgentRules;
-  bool haveAnyImportantAgentRules = false;
-  FileRulesFromAllChildProcessors(mRuleProcessors[SheetType::Agent],
-                                  aCollectorFunc,
-                                  aData,
-                                  aRuleWalker,
-                                  SheetType::Agent,
-                                  lastAgentRN,
-                                  lastAgentRNs,
-                                  haveImportantAgentRules,
-                                  haveAnyImportantAgentRules,
-                                  false);
+  OriginRuleState agentState;
+  agentState.FileRules(mRuleProcessors[SheetType::Agent],
+                       aCollectorFunc,
+                       aData,
+                       aRuleWalker,
+                       SheetType::Agent,
+                       false);
 
   aRuleWalker->SetLevel(SheetType::User, false, true);
-  nsRuleNode* lastUserRN = nullptr;
-  nsTArray<nsRuleNode*> lastUserRNs;
-  nsTArray<bool> haveImportantUserRules;
-  bool haveAnyImportantUserRules = false;
-  FileRulesFromAllChildProcessors(mRuleProcessors[SheetType::User],
-                                  aCollectorFunc,
-                                  aData,
-                                  aRuleWalker,
-                                  SheetType::User,
-                                  lastUserRN,
-                                  lastUserRNs,
-                                  haveImportantUserRules,
-                                  haveAnyImportantUserRules,
-                                  skipUserStyles); // NOTE: different
+  OriginRuleState userState;
+  userState.FileRules(mRuleProcessors[SheetType::User],
+                      aCollectorFunc,
+                      aData,
+                      aRuleWalker,
+                      SheetType::User,
+                      skipUserStyles); // NOTE: different
 
   aRuleWalker->SetLevel(SheetType::PresHint, false, false);
   if (mRuleProcessors[SheetType::PresHint])
@@ -1241,6 +1274,7 @@ nsStyleSet::FileRules(nsIStyleRuleProcessor::EnumFunc aCollectorFunc,
   nsRuleNode* lastSVGAttrAnimationRN = aRuleWalker->CurrentNode();
 
   aRuleWalker->SetLevel(SheetType::Doc, false, true);
+  OriginRuleState docState;
   bool cutOffInheritance = false;
   if (mShadowStyleManager && aElement) {
     bool shadowCutOff = false;
@@ -1259,171 +1293,62 @@ nsStyleSet::FileRules(nsIStyleRuleProcessor::EnumFunc aCollectorFunc,
     cutOffInheritance = cutOffInheritance || xblCutOff;
   }
 
-  nsRuleNode* lastDocRN = nullptr;
-  nsTArray<nsRuleNode*> lastDocRNs;
-  nsTArray<bool> haveImportantDocRules;
-  bool haveAnyImportantDocRules = false;
-  FileRulesFromAllChildProcessors(mRuleProcessors[SheetType::Doc],
-                                  aCollectorFunc,
-                                  aData,
-                                  aRuleWalker,
-                                  SheetType::Doc,
-                                  lastDocRN,
-                                  lastDocRNs,
-                                  haveImportantDocRules,
-                                  haveAnyImportantDocRules,
-                                  skipUserStyles || cutOffInheritance); // NOTE: different
+  docState.FileRules(mRuleProcessors[SheetType::Doc],
+                     aCollectorFunc,
+                     aData,
+                     aRuleWalker,
+                     SheetType::Doc,
+                     skipUserStyles || cutOffInheritance); // NOTE: different
 
-  nsTArray<nsRuleNode*> lastScopedRNs;
-  nsTArray<bool> haveImportantScopedRules;
-  bool haveAnyImportantScopedRules = false;
-  if (!skipUserStyles && !cutOffInheritance &&
-      aElement && aElement->IsElementInStyleScope()) {
-    // XXX: Scoped style sheets will add important rules from cascade
-    // layers in reverse order. Behavior for layers inside this isn't
-    // specced and isn't worth the additional complexity.
-    lastScopedRNs.SetLength(mScopedDocSheetRuleProcessors.Length());
-    haveImportantScopedRules.SetLength(mScopedDocSheetRuleProcessors.Length());
-    for (uint32_t i = 0; i < mScopedDocSheetRuleProcessors.Length(); i++) {
-      aRuleWalker->SetLevel(SheetType::ScopedDoc, false, true);
-      nsCSSRuleProcessor* processor =
-        static_cast<nsCSSRuleProcessor*>(mScopedDocSheetRuleProcessors[i].get());
-      aData->mScope = processor->GetScopeElement();
-      (*aCollectorFunc)(mScopedDocSheetRuleProcessors[i], aData);
-      lastScopedRNs[i] = aRuleWalker->CurrentNode();
-      haveImportantScopedRules[i] = !aRuleWalker->GetCheckForImportantRules();
-      haveAnyImportantScopedRules = haveAnyImportantScopedRules || haveImportantScopedRules[i];
-    }
-    aData->mScope = nullptr;
-  }
-  nsRuleNode* lastScopedRN = aRuleWalker->CurrentNode();
+  OriginRuleState scopedState;
+  scopedState.FileScopedRules(mScopedDocSheetRuleProcessors,
+                              aCollectorFunc,
+                              aData,
+                              aRuleWalker,
+                              skipUserStyles || cutOffInheritance ||
+                              !aElement || !aElement->IsElementInStyleScope());
 
   aRuleWalker->SetLevel(SheetType::StyleAttr, false, true);
-  if (mRuleProcessors[SheetType::StyleAttr])
-    (*aCollectorFunc)(mRuleProcessors[SheetType::StyleAttr], aData);
-  nsRuleNode* lastStyleAttrRN = aRuleWalker->CurrentNode();
-  bool haveImportantStyleAttrRules = !aRuleWalker->GetCheckForImportantRules();
+  OriginRuleState styleAttrState;
+  styleAttrState.FileRules(mRuleProcessors[SheetType::StyleAttr],
+                           aCollectorFunc,
+                           aData,
+                           aRuleWalker,
+                           SheetType::StyleAttr,
+                           false,
+                           false);
 
   aRuleWalker->SetLevel(SheetType::Override, false, true);
-  if (mRuleProcessors[SheetType::Override])
-    (*aCollectorFunc)(mRuleProcessors[SheetType::Override], aData);
-  nsRuleNode* lastOvrRN = aRuleWalker->CurrentNode();
-  bool haveImportantOverrideRules = !aRuleWalker->GetCheckForImportantRules();
+  OriginRuleState overrideState;
+  overrideState.FileRules(mRuleProcessors[SheetType::Override],
+                          aCollectorFunc,
+                          aData,
+                          aRuleWalker,
+                          SheetType::Override,
+                          false,
+                          false);
 
   // This needs to match IsMoreSpecificThanAnimation() above.
   aRuleWalker->SetLevel(SheetType::Animation, false, false);
   (*aCollectorFunc)(mRuleProcessors[SheetType::Animation], aData);
 
-  if (haveAnyImportantScopedRules) {
-    for (uint32_t i = lastScopedRNs.Length(); i-- != 0; ) {
-      aRuleWalker->SetLevel(SheetType::ScopedDoc, true, false);
-      nsRuleNode* startRN = lastScopedRNs[i];
-      nsRuleNode* endRN = i == 0 ? lastDocRN : lastScopedRNs[i - 1];
-      if (haveImportantScopedRules[i]) {
-        AddImportantRules(startRN, endRN, aRuleWalker);  // scoped
-      }
-#ifdef DEBUG
-      else {
-        AssertNoImportantRules(startRN, endRN);
-      }
-#endif
-    }
-  }
-#ifdef DEBUG
-  else {
-    AssertNoImportantRules(lastScopedRN, lastDocRN);
-  }
-#endif
-
-  if (haveAnyImportantDocRules) {
-    for (uint32_t i = lastDocRNs.Length(); i-- != 0; ) {
-      aRuleWalker->SetLevel(SheetType::Doc, true, false);
-      aRuleWalker->SetLayerIndex(i);
-      nsRuleNode* startRN = lastDocRNs[i];
-      nsRuleNode* endRN = i == 0 ? lastSVGAttrAnimationRN : lastDocRNs[i - 1];
-      if (haveImportantDocRules[i]) {
-        AddImportantRules(startRN, endRN, aRuleWalker); // doc
-      }
-#ifdef DEBUG
-      else {
-        AssertNoImportantRules(startRN, endRN);
-      }
-#endif
-    }
-  }
-#ifdef DEBUG
-  else {
-    AssertNoImportantRules(lastDocRN, lastSVGAttrAnimationRN);
-  }
-#endif
-
-  if (haveImportantStyleAttrRules) {
-    aRuleWalker->SetLevel(SheetType::StyleAttr, true, false);
-    AddImportantRules(lastStyleAttrRN, lastScopedRN, aRuleWalker);  // style attr
-  }
-#ifdef DEBUG
-  else {
-    AssertNoImportantRules(lastStyleAttrRN, lastScopedRN);
-  }
-#endif
-
-  if (haveImportantOverrideRules) {
-    aRuleWalker->SetLevel(SheetType::Override, true, false);
-    AddImportantRules(lastOvrRN, lastStyleAttrRN, aRuleWalker);  // override
-  }
-#ifdef DEBUG
-  else {
-    AssertNoImportantRules(lastOvrRN, lastStyleAttrRN);
-  }
-#endif
+  scopedState.AddImportant(this, SheetType::ScopedDoc, docState.mLastRN,
+                           aRuleWalker, false);
+  docState.AddImportant(this, SheetType::Doc, lastSVGAttrAnimationRN,
+                        aRuleWalker);
+  styleAttrState.AddImportant(this, SheetType::StyleAttr, scopedState.mLastRN,
+                              aRuleWalker, false);
+  overrideState.AddImportant(this, SheetType::Override, styleAttrState.mLastRN,
+                             aRuleWalker, false);
 
 #ifdef DEBUG
-  AssertNoCSSRules(lastSVGAttrAnimationRN, lastUserRN);
+  AssertNoCSSRules(lastSVGAttrAnimationRN, userState.mLastRN);
 #endif
 
-  if (haveAnyImportantUserRules) {
-    for (uint32_t i = lastUserRNs.Length(); i-- != 0;) {
-      aRuleWalker->SetLevel(SheetType::User, true, false);
-      aRuleWalker->SetLayerIndex(i);
-      nsRuleNode* startRN = lastUserRNs[i];
-      nsRuleNode* endRN = i == 0 ? lastAgentRN : lastUserRNs[i - 1];
-      if (haveImportantUserRules[i]) {
-        AddImportantRules(startRN, endRN, aRuleWalker); // user
-      }
-#ifdef DEBUG
-      else {
-        AssertNoImportantRules(startRN, endRN);
-      }
-#endif
-    }
-  }
-#ifdef DEBUG
-  else {
-    AssertNoImportantRules(lastUserRN, lastAgentRN);
-  }
-#endif
-
-  if (haveAnyImportantAgentRules) {
-    for (uint32_t i = lastAgentRNs.Length(); i-- != 0;) {
-      aRuleWalker->SetLevel(SheetType::Agent, true, false);
-      aRuleWalker->SetLayerIndex(i);
-      nsRuleNode* startRN = lastAgentRNs[i];
-      nsRuleNode* endRN = i == 0 ? lastRestrictionRN : lastAgentRNs[i - 1];
-      if (haveImportantAgentRules[i]) {
-        AddImportantRules(startRN, endRN, aRuleWalker); // agent
-      }
-#ifdef DEBUG
-      else {
-        AssertNoImportantRules(startRN, endRN);
-      }
-#endif
-    }
-  }
-#ifdef DEBUG
-  else {
-    AssertNoImportantRules(lastAgentRN, lastRestrictionRN);
-  }
-#endif
+  userState.AddImportant(this, SheetType::User, agentState.mLastRN,
+                         aRuleWalker);
+  agentState.AddImportant(this, SheetType::Agent, lastRestrictionRN,
+                          aRuleWalker);
 
 #ifdef DEBUG
   AssertNoCSSRules(lastRestrictionRN, mRuleTree);

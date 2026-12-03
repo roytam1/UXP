@@ -44,6 +44,40 @@ class EventStates;
 enum class CSSPseudoElementType : uint8_t;
 } // namespace mozilla
 
+class nsStyleSet;
+
+namespace mozilla {
+
+struct OriginRuleState
+{
+  nsRuleNode* mLastRN = nullptr;
+  AutoTArray<nsRuleNode*, 4> mLastRNs;
+  AutoTArray<bool, 4> mHaveImportant;
+  bool mHaveAnyImportant = false;
+
+  void Track(nsRuleWalker* aRuleWalker);
+  void FileRules(nsCOMPtr<nsIStyleRuleProcessor> aParentProcessor,
+                 nsIStyleRuleProcessor::EnumFunc aCollectorFunc,
+                 RuleProcessorData* aData,
+                 nsRuleWalker* aRuleWalker,
+                 mozilla::SheetType aLevel,
+                 bool aSkipOrigin,
+                 bool aAllowChildProcessors = true);
+  void FileScopedRules(
+    const nsTArray<nsCOMPtr<nsIStyleRuleProcessor>>& aScopedProcessors,
+    nsIStyleRuleProcessor::EnumFunc aCollectorFunc,
+    RuleProcessorData* aData,
+    nsRuleWalker* aRuleWalker,
+    bool aSkipOrigin);
+  void AddImportant(nsStyleSet* aStyleSet,
+                    mozilla::SheetType aLevel,
+                    nsRuleNode* aPrevOriginRN,
+                    nsRuleWalker* aRuleWalker,
+                    bool aSetLayerIndex = true) const;
+};
+
+} // namespace mozilla
+
 class nsEmptyStyleRule final : public nsIStyleRule
 {
 private:
@@ -98,6 +132,8 @@ public:
 
 class nsStyleSet final
 {
+  friend struct mozilla::OriginRuleState;
+
  public:
   nsStyleSet();
   ~nsStyleSet();
