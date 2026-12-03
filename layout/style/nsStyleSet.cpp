@@ -755,6 +755,18 @@ nsStyleSet::AppendAllXBLStyleSheets(nsTArray<mozilla::CSSStyleSheet*>& aArray) c
   }
 }
 
+void
+nsStyleSet::AppendAllShadowStyleSheets(nsTArray<mozilla::CSSStyleSheet*>& aArray) const
+{
+  if (mShadowStyleManager) {
+    AutoTArray<StyleSheet*, 32> sheets;
+    mShadowStyleManager->AppendAllSheets(sheets);
+    for (StyleSheet* handle : sheets) {
+      aArray.AppendElement(handle->AsConcrete());
+    }
+  }
+}
+
 nsresult
 nsStyleSet::RemoveDocStyleSheet(CSSStyleSheet* aSheet)
 {
@@ -1230,11 +1242,21 @@ nsStyleSet::FileRules(nsIStyleRuleProcessor::EnumFunc aCollectorFunc,
 
   aRuleWalker->SetLevel(SheetType::Doc, false, true);
   bool cutOffInheritance = false;
+  if (mShadowStyleManager && aElement) {
+    bool shadowCutOff = false;
+    mShadowStyleManager->WalkRules(
+      aCollectorFunc,
+      static_cast<ElementDependentRuleProcessorData*>(aData),
+      &shadowCutOff);
+    cutOffInheritance = cutOffInheritance || shadowCutOff;
+  }
   if (mBindingManager && aElement) {
     // We can supply additional document-level sheets that should be walked.
+    bool xblCutOff = false;
     mBindingManager->WalkRules(aCollectorFunc,
                                static_cast<ElementDependentRuleProcessorData*>(aData),
-                               &cutOffInheritance);
+                               &xblCutOff);
+    cutOffInheritance = cutOffInheritance || xblCutOff;
   }
 
   nsRuleNode* lastDocRN = nullptr;
@@ -1423,7 +1445,7 @@ nsStyleSet::FileRules(nsIStyleRuleProcessor::EnumFunc aCollectorFunc,
 void
 nsStyleSet::WalkRuleProcessors(nsIStyleRuleProcessor::EnumFunc aFunc,
                                ElementDependentRuleProcessorData* aData,
-                               bool aWalkAllXBLStylesheets)
+                               bool aWalkAllXBLAndShadowStylesheets)
 {
   NS_ASSERTION(mBatching == 0, "rule processors out of date");
 
@@ -1441,13 +1463,24 @@ nsStyleSet::WalkRuleProcessors(nsIStyleRuleProcessor::EnumFunc aFunc,
     (*aFunc)(mRuleProcessors[SheetType::SVGAttrAnimation], aData);
 
   bool cutOffInheritance = false;
+  if (mShadowStyleManager) {
+    if (aWalkAllXBLAndShadowStylesheets) {
+      mShadowStyleManager->WalkAllRules(aFunc, aData);
+    } else {
+      bool shadowCutOff = false;
+      mShadowStyleManager->WalkAllHostRules(aFunc, aData);
+      mShadowStyleManager->WalkRules(aFunc, aData, &shadowCutOff);
+      cutOffInheritance = cutOffInheritance || shadowCutOff;
+    }
+  }
   if (mBindingManager) {
     // We can supply additional document-level sheets that should be walked.
-    if (aWalkAllXBLStylesheets) {
-      mBindingManager->WalkAllRules(aFunc, aData, false);
+    if (aWalkAllXBLAndShadowStylesheets) {
+      mBindingManager->WalkAllRules(aFunc, aData);
     } else {
-      mBindingManager->WalkAllShadowRootHostRules(aFunc, aData);	    
-      mBindingManager->WalkRules(aFunc, aData, &cutOffInheritance);
+      bool xblCutOff = false;
+      mBindingManager->WalkRules(aFunc, aData, &xblCutOff);
+      cutOffInheritance = cutOffInheritance || xblCutOff;
     }
   }
   if (!skipUserStyles && !cutOffInheritance) {
@@ -2595,6 +2628,11 @@ nsStyleSet::MediumFeaturesChanged()
     mBindingManager->MediumFeaturesChanged(presContext, &thisChanged);
     stylesChanged = stylesChanged || thisChanged;
   }
+  if (mShadowStyleManager) {
+    bool thisChanged = false;
+    mShadowStyleManager->MediumFeaturesChanged(presContext, &thisChanged);
+    stylesChanged = stylesChanged || thisChanged;
+  }
 
   return stylesChanged;
 }
@@ -2609,9 +2647,14 @@ nsStyleSet::EnsureUniqueInnerOnCSSSheets()
     }
   }
 
-  if (mBindingManager) {
+  if (mBindingManager || mShadowStyleManager) {
     AutoTArray<StyleSheet*, 32> sheets;
-    mBindingManager->AppendAllSheets(sheets);
+    if (mBindingManager) {
+      mBindingManager->AppendAllSheets(sheets);
+    }
+    if (mShadowStyleManager) {
+      mShadowStyleManager->AppendAllSheets(sheets);
+    }
     for (StyleSheet* sheet : sheets) {
       queue.AppendElement(sheet->AsConcrete());
     }

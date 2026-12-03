@@ -130,7 +130,7 @@ public:
   explicit FlattenedChildIterator(const nsIContent* aParent,
                                   bool aStartAtBeginning = true)
     : ExplicitChildIterator(aParent, aStartAtBeginning)
-    , mXBLInvolved(false)
+    , mUsesFlattenedTree(false)
     , mOriginalContent(aParent)
   {
     Init(false);
@@ -138,17 +138,17 @@ public:
 
   FlattenedChildIterator(FlattenedChildIterator&& aOther)
     : ExplicitChildIterator(Move(aOther))
-    , mXBLInvolved(aOther.mXBLInvolved)
+    , mUsesFlattenedTree(aOther.mUsesFlattenedTree)
     , mOriginalContent(aOther.mOriginalContent)
   {}
 
   FlattenedChildIterator(const FlattenedChildIterator& aOther)
     : ExplicitChildIterator(aOther)
-    , mXBLInvolved(aOther.mXBLInvolved)
+    , mUsesFlattenedTree(aOther.mUsesFlattenedTree)
     , mOriginalContent(aOther.mOriginalContent)
   {}
 
-  bool XBLInvolved() { return mXBLInvolved; }
+  bool UsesFlattenedTree() { return mUsesFlattenedTree; }
 
   const nsIContent* Parent() const { return mOriginalContent; }
 
@@ -160,18 +160,18 @@ protected:
   FlattenedChildIterator(const nsIContent* aParent, uint32_t aFlags,
                          bool aStartAtBeginning = true)
     : ExplicitChildIterator(aParent, aStartAtBeginning)
-    , mXBLInvolved(false)
+    , mUsesFlattenedTree(false)
     , mOriginalContent(aParent)
   {
-    bool ignoreXBL = aFlags & nsIContent::eAllButXBL;
-    Init(ignoreXBL);
+    bool explicitChildrenOnly = aFlags & nsIContent::eAllButXBL;
+    Init(explicitChildrenOnly);
   }
 
-  void Init(bool aIgnoreXBL);
+  void Init(bool aExplicitChildrenOnly);
 
   // For certain optimizations, nsCSSFrameConstructor needs to know if the
   // child list of the element that we're iterating matches its .childNodes.
-  bool mXBLInvolved;
+  bool mUsesFlattenedTree;
 
   const nsIContent* mOriginalContent;
 };

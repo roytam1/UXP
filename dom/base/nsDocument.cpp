@@ -119,6 +119,7 @@
 #include "nsContentCreatorFunctions.h"
 
 #include "nsIScriptContext.h"
+#include "mozilla/ShadowStyleManager.h"
 #include "nsBindingManager.h"
 #include "nsIDOMHTMLDocument.h"
 #include "nsHTMLDocument.h"
@@ -1305,6 +1306,15 @@ nsDocument::nsDocument(const char* aContentType)
   mPreloadPictureFoundSource.SetIsVoid(true);
 
   mEverInForeground = false;
+}
+
+mozilla::ShadowStyleManager*
+nsIDocument::ShadowStyleManager()
+{
+  if (!mShadowStyleManager) {
+    mShadowStyleManager = new mozilla::ShadowStyleManager();
+  }
+  return mShadowStyleManager;
 }
 
 void

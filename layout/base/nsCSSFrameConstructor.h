@@ -798,7 +798,7 @@ private:
       mItemCount(0),
       mLineBoundaryAtStart(false),
       mLineBoundaryAtEnd(false),
-      mParentHasNoXBLChildren(false),
+      mParentHasNoAnonChildren(false),
       mTriedConstructingFrames(false)
     {
       memset(mDesiredParentCounts, 0, sizeof(mDesiredParentCounts));
@@ -833,13 +833,13 @@ private:
 
     void SetLineBoundaryAtStart(bool aBoundary) { mLineBoundaryAtStart = aBoundary; }
     void SetLineBoundaryAtEnd(bool aBoundary) { mLineBoundaryAtEnd = aBoundary; }
-    void SetParentHasNoXBLChildren(bool aHasNoXBLChildren) {
-      mParentHasNoXBLChildren = aHasNoXBLChildren;
+    void SetParentHasNoAnonChildren(bool aHasNoAnonChildren) {
+      mParentHasNoAnonChildren = aHasNoAnonChildren;
     }
     void SetTriedConstructingFrames() { mTriedConstructingFrames = true; }
     bool HasLineBoundaryAtStart() { return mLineBoundaryAtStart; }
     bool HasLineBoundaryAtEnd() { return mLineBoundaryAtEnd; }
-    bool ParentHasNoXBLChildren() { return mParentHasNoXBLChildren; }
+    bool ParentHasNoAnonChildren() { return mParentHasNoAnonChildren; }
     bool IsEmpty() const { return mItems.isEmpty(); }
     bool AnyItemsNeedBlockParent() const { return mLineParticipantCount != 0; }
     bool AreAllItemsInline() const { return mInlineCount == mItemCount; }
@@ -1047,7 +1047,7 @@ private:
     // frames created by these items
     bool mLineBoundaryAtEnd;
     // True if the parent is guaranteed to have no XBL anonymous children
-    bool mParentHasNoXBLChildren;
+    bool mParentHasNoAnonChildren;
     // True if we have tried constructing frames from this list
     bool mTriedConstructingFrames;
 
