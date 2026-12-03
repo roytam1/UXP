@@ -10,6 +10,7 @@
 #include "nsCSSRuleProcessor.h"
 #include "nsIContent.h"
 #include "nsRuleProcessorData.h"
+#include "nsStyleSet.h"
 
 namespace mozilla {
 
@@ -29,10 +30,35 @@ ShadowStyleManager::RemoveShadowRoot(ShadowRoot* aShadowRoot)
   mShadowRoots.RemoveEntry(aShadowRoot);
 }
 
+static void
+WalkRuleProcessors(nsIStyleRuleProcessor* aRuleProc,
+                   nsIStyleRuleProcessor::EnumFunc aFunc,
+                   ElementDependentRuleProcessorData* aData,
+                   nsRuleWalker* aRuleWalker = nullptr,
+                   OriginRuleState* aState = nullptr)
+{
+  if (aRuleWalker && aState) {
+    aState->FileRules(aRuleProc, aFunc, aData, aRuleWalker, SheetType::Doc,
+                      false);
+    return;
+  }
+  nsTArray<nsCOMPtr<nsIStyleRuleProcessor>>* children =
+    aRuleProc->GetChildRuleProcessors();
+  if (children) {
+    for (uint32_t i = 0; i < children->Length(); ++i) {
+      (*aFunc)((*children)[i], aData);
+    }
+    return;
+  }
+  (*aFunc)(aRuleProc, aData);
+}
+
 void
 ShadowStyleManager::WalkRules(nsIStyleRuleProcessor::EnumFunc aFunc,
                               ElementDependentRuleProcessorData* aData,
-                              bool* aCutOffInheritance)
+                              bool* aCutOffInheritance,
+                              nsRuleWalker* aRuleWalker,
+                              OriginRuleState* aState)
 {
   *aCutOffInheritance = false;
 
@@ -45,7 +71,7 @@ ShadowStyleManager::WalkRules(nsIStyleRuleProcessor::EnumFunc aFunc,
   if (ShadowRoot* currentShadow = aData->mElement->GetShadowRoot()) {
     if (nsCSSRuleProcessor* ruleProc = currentShadow->EnsureRuleProcessor()) {
       aData->mTreeMatchContext.mScopedRoot = aData->mElement;
-      (*aFunc)(ruleProc, aData);
+      WalkRuleProcessors(ruleProc, aFunc, aData, aRuleWalker, aState);
     }
   }
 
@@ -62,11 +88,7 @@ ShadowStyleManager::WalkRules(nsIStyleRuleProcessor::EnumFunc aFunc,
          parent;
          parent = parent->GetFlattenedTreeParent()) {
       ShadowRoot* currentShadow = parent->GetShadowRoot();
-      if (!currentShadow) {
-        continue;
-      }
-
-      if (!currentShadow->EnsureRuleProcessor()) {
+      if (!currentShadow || !currentShadow->EnsureRuleProcessor()) {
         continue;
       }
       stack.AppendElement(currentShadow);
@@ -85,7 +107,7 @@ ShadowStyleManager::WalkRules(nsIStyleRuleProcessor::EnumFunc aFunc,
       if (nsCSSRuleProcessor* ruleProc = shadow->EnsureRuleProcessor()) {
         aData->mTreeMatchContext.mForAssignedSlot = true;
         aData->mTreeMatchContext.mIsTopmostScope = (index == 0);
-        (*aFunc)(ruleProc, aData);
+        WalkRuleProcessors(ruleProc, aFunc, aData, aRuleWalker, aState);
       }
     }
 
@@ -99,7 +121,7 @@ ShadowStyleManager::WalkRules(nsIStyleRuleProcessor::EnumFunc aFunc,
   if (ShadowRoot* containingShadow = aData->mElement->GetContainingShadow()) {
     if (nsCSSRuleProcessor* ruleProc = containingShadow->EnsureRuleProcessor()) {
       aData->mTreeMatchContext.mScopedRoot = containingShadow->GetHost();
-      (*aFunc)(ruleProc, aData);
+      WalkRuleProcessors(ruleProc, aFunc, aData, aRuleWalker, aState);
     }
     *aCutOffInheritance = true;
   }
@@ -114,7 +136,7 @@ ShadowStyleManager::WalkAllRules(nsIStyleRuleProcessor::EnumFunc aFunc,
   for (auto iter = mShadowRoots.Iter(); !iter.Done(); iter.Next()) {
     ShadowRoot* shadowRoot = iter.Get()->GetKey();
     if (nsCSSRuleProcessor* ruleProc = shadowRoot->EnsureRuleProcessor()) {
-      (*aFunc)(ruleProc, aData);
+      WalkRuleProcessors(ruleProc, aFunc, aData);
     }
   }
 }
@@ -131,7 +153,7 @@ ShadowStyleManager::WalkAllHostRules(nsIStyleRuleProcessor::EnumFunc aFunc,
     ShadowRoot* shadowRoot = iter.Get()->GetKey();
     if (nsCSSRuleProcessor* ruleProc = shadowRoot->EnsureRuleProcessor()) {
       aData->mTreeMatchContext.mScopedRoot = shadowRoot->GetHost();
-      (*aFunc)(ruleProc, aData);
+      WalkRuleProcessors(ruleProc, aFunc, aData);
     }
   }
 

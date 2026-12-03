@@ -1281,7 +1281,9 @@ nsStyleSet::FileRules(nsIStyleRuleProcessor::EnumFunc aCollectorFunc,
     mShadowStyleManager->WalkRules(
       aCollectorFunc,
       static_cast<ElementDependentRuleProcessorData*>(aData),
-      &shadowCutOff);
+      &shadowCutOff,
+      aRuleWalker,
+      &docState);
     cutOffInheritance = cutOffInheritance || shadowCutOff;
   }
   if (mBindingManager && aElement) {

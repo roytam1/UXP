@@ -13,11 +13,13 @@
 #include "nsTHashtable.h"
 
 class nsPresContext;
+class nsRuleWalker;
 struct ElementDependentRuleProcessorData;
 
 namespace mozilla {
 
 class StyleSheet;
+struct OriginRuleState;
 
 namespace dom {
 class ShadowRoot;
@@ -39,7 +41,9 @@ public:
 
   void WalkRules(nsIStyleRuleProcessor::EnumFunc aFunc,
                  ElementDependentRuleProcessorData* aData,
-                 bool* aCutOffInheritance);
+                 bool* aCutOffInheritance,
+                 nsRuleWalker* aRuleWalker = nullptr,
+                 OriginRuleState* aState = nullptr);
 
   void WalkAllRules(nsIStyleRuleProcessor::EnumFunc aFunc,
                     ElementDependentRuleProcessorData* aData);
