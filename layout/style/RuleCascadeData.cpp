@@ -1573,13 +1573,12 @@ ContentEnumFunc(const RuleValue& value,
                    data->mTreeMatchContext,
                    nodeContext.mIsRelevantLink ? SelectorMatchesTreeFlags(0)
                                                : eLookForRelevantLink)) {
-      // A rule with no pairs is an ordinary rule and always applies.  Otherwise
-      // any pair matching applies it.
-      const nsTArray<nsContainerConditionPair>& conditions =
-        value.mRule->GetContainerConditions();
-      if (!conditions.IsEmpty()) {
+      // Every @container level must match, and within a level any alternative
+      // does.  No levels at all is an ordinary rule and always applies.
+      for (const nsContainerConditionGroup& group :
+             value.mRule->GetContainerConditions()) {
         bool matched = false;
-        for (const nsContainerConditionPair& pair : conditions) {
+        for (const nsContainerConditionPair& pair : group) {
           if (EvaluateContainerCondition(pair, data->mElement,
                                          data->mPresContext) ==
               ContainerEval::True) {

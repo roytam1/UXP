@@ -1403,7 +1403,7 @@ StyleRule::SetDeclaration(Declaration* aDecl)
 }
 
 void
-StyleRule::SetContainerConditions(const nsTArray<nsContainerConditionPair>& aConditions)
+StyleRule::SetContainerConditions(const nsContainerConditionSet& aConditions)
 {
   mContainerConditions = aConditions;
 }
@@ -1531,9 +1531,12 @@ StyleRule::SizeOfIncludingThis(mozilla::MallocSizeOf aMallocSizeOf) const
   n += mSelector ? mSelector->SizeOfIncludingThis(aMallocSizeOf) : 0;
   n += mDeclaration ? mDeclaration->SizeOfIncludingThis(aMallocSizeOf) : 0;
   n += mContainerConditions.ShallowSizeOfExcludingThis(aMallocSizeOf);
-  for (const nsContainerConditionPair& pair : mContainerConditions) {
-    if (pair.mCondition) {
-      n += pair.mCondition->SizeOfIncludingThis(aMallocSizeOf);
+  for (const nsContainerConditionGroup& group : mContainerConditions) {
+    n += group.ShallowSizeOfExcludingThis(aMallocSizeOf);
+    for (const nsContainerConditionPair& pair : group) {
+      if (pair.mCondition) {
+        n += pair.mCondition->SizeOfIncludingThis(aMallocSizeOf);
+      }
     }
   }
 
