@@ -4878,7 +4878,8 @@ nsFrame::ComputeSize(nsRenderingContext* aRenderingContext,
       inlineStyleCoord->GetUnit() == eStyleUnit_Auto) {
     if (!(aFlags & ComputeSizeFlags::eShrinkWrap) &&
         !StyleDisplay()->IsInlineOutside(this) && !IsFloating() &&
-        !IsAbsolutelyPositioned() &&
+        (!IsAbsolutelyPositioned() ||
+         (aFlags & ComputeSizeFlags::eStretchInlineToCBSize)) &&
         aCBSize.ISize(aWM) != NS_UNCONSTRAINEDSIZE) {
       result.ISize(aWM) = std::max(nscoord(0), aCBSize.ISize(aWM) -
                                               aPadding.ISize(aWM) -
@@ -4986,7 +4987,8 @@ nsFrame::ComputeSize(nsRenderingContext* aRenderingContext,
   // eShrinkWrap from InitConstraints and keep the zero.
   if (MOZ_UNLIKELY(StyleDisplay()->IsContainSizeEffective()) &&
       nsLayoutUtils::IsAutoBSize(*blockStyleCoord, aCBSize.BSize(aWM)) &&
-      !(aFlags & nsIFrame::eUseAutoBSize)) {
+      !(aFlags & nsIFrame::eUseAutoBSize) &&
+      !(aFlags & ComputeSizeFlags::eStretchBlockToCBSize)) {
     const bool stretchedGridItem =
         mParent->GetType() == nsGkAtoms::gridContainerFrame &&
         !(aFlags & nsIFrame::eShrinkWrap) && !IsInlineOutside() &&
