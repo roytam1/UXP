@@ -5558,7 +5558,9 @@ nsFrame::ComputeSizeWithIntrinsicDimensions(nsRenderingContext*  aRenderingConte
       } else {
         // Not honoring an intrinsic ratio: clamp the dimensions independently.
         iSize = NS_CSS_MINMAX(tentISize, minISize, maxISize);
-        bSize = NS_CSS_MINMAX(tentBSize, minBSize, maxBSize);
+        bSize = tentBSize == NS_UNCONSTRAINEDSIZE
+                  ? tentBSize
+                  : NS_CSS_MINMAX(tentBSize, minBSize, maxBSize);
       }
     } else {
 
@@ -5606,7 +5608,13 @@ nsFrame::ComputeSizeWithIntrinsicDimensions(nsRenderingContext*  aRenderingConte
           bSize = nsPresContext::CSSPixelsToAppUnits(150);
         }
       } // else - leave bSize as is to fill the CB
-      bSize = NS_CSS_MINMAX(bSize, minBSize, maxBSize);
+      // A content-sized block size comes back as NS_UNCONSTRAINEDSIZE, which is
+      // huge, so clamping it here would hand back maxBSize instead of the
+      // content size. Leave the sentinel alone; the backstop below substitutes
+      // the content-based size and clamps that.
+      if (bSize != NS_UNCONSTRAINEDSIZE) {
+        bSize = NS_CSS_MINMAX(bSize, minBSize, maxBSize);
+      }
 
     } else {
 
@@ -5623,6 +5631,9 @@ nsFrame::ComputeSizeWithIntrinsicDimensions(nsRenderingContext*  aRenderingConte
   if (bSize == NS_UNCONSTRAINEDSIZE &&
       (isFlexItem || isGridItem || IsFloating())) {
     bSize = contentBSize(iSize);
+    if (bSize != NS_UNCONSTRAINEDSIZE) {
+      bSize = NS_CSS_MINMAX(bSize, minBSize, maxBSize);
+    }
   }
 
   return LogicalSize(aWM, iSize, bSize);
