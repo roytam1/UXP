@@ -2132,6 +2132,12 @@ public:
      * https://drafts.csswg.org/css-align-3/#valdef-justify-self-stretch
      */
     eIApplyAutoMinSize = 1 << 4, // only has an effect when eShrinkWrap is false
+    /* Both opposing insets on that axis are definite, so the box is stretched
+     * in it and takes its size from the inset-modified containing block. Size
+     * containment must not zero the axis. Set by InitAbsoluteConstraints.
+     */
+    eStretchInlineToCBSize = 1 << 5,
+    eStretchBlockToCBSize = 1 << 6,
   };
 
   /**

@@ -379,12 +379,12 @@ public:
   void SetDeclaration(Declaration* aDecl);
 
   // Set when this rule came out of an @container block.  Empty means
-  // unconditional; a pair with no condition only requires the container.
-  const nsTArray<nsContainerConditionPair>& GetContainerConditions() const
+  // unconditional; a group with no condition only requires the container.
+  const nsContainerConditionSet& GetContainerConditions() const
   {
     return mContainerConditions;
   }
-  void SetContainerConditions(const nsTArray<nsContainerConditionPair>& aConditions);
+  void SetContainerConditions(const nsContainerConditionSet& aConditions);
 
   virtual int32_t GetType() const override;
   using Rule::GetType;
@@ -408,7 +408,7 @@ private:
   nsCSSSelectorList*           mSelector; // null for style attribute
   RefPtr<Declaration>          mDeclaration;
 
-  nsTArray<nsContainerConditionPair> mContainerConditions;
+  nsContainerConditionSet mContainerConditions;
 
   // We own it, and it aggregates its refcount with us.
   UniquePtr<DOMCSSDeclarationImpl> mDOMDeclaration;

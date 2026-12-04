@@ -126,13 +126,19 @@ protected:
   bool mIsContainerQuery;
 };
 
-// Stamps aCondition onto every style rule in aRule's subtree, so that match
-// time reaches it without walking the group hierarchy.  Run after parsing, and
-// again whenever conditionText is replaced.
+// Stamps the accumulated @container chain onto every style rule in aRule's
+// subtree, so that match time reaches it without walking the group hierarchy.
+// Run after parsing, and again whenever conditionText is replaced.
 struct ContainerStampData {
-  explicit ContainerStampData(const nsTArray<nsContainerConditionPair>& aConditions)
-    : mConditions(aConditions) {}
-  const nsTArray<nsContainerConditionPair>& mConditions;
+  ContainerStampData() {}
+  explicit ContainerStampData(const nsContainerConditionGroup& aConditions)
+  {
+    mConditions.AppendElement(aConditions);
+  }
+  // Grows on the way into a nested @container and shrinks on the way out, so
+  // each style rule is stamped with the whole chain rather than only the
+  // innermost block's conditions.
+  nsContainerConditionSet mConditions;
 };
 
 bool StampContainerCondition(Rule* aRule, void* aData);
