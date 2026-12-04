@@ -13439,23 +13439,32 @@ CSSParserImpl::ParseBoxPairProperties(int32_t aSingleVariantMask,
                                       nsCSSPropertyID aEnd)
 {
   nsCSSValue first;
-  if (ParseSingleTokenVariant(first, aSingleVariantMask, nullptr)) {
+  auto result = ParseNonNegativeVariant(first, aPairVariantMask, nullptr);
+  if (result == CSSParseResult::Error) {
+    return false;
+  }
+  if (result == CSSParseResult::NotFound) {
+    // Not a pair-capable value. It may still be a lone single value, such as
+    // a CSS-wide keyword, which only aSingleVariantMask accepts. Those must
+    // stand alone, so don't look for a second value.
+    if (!ParseSingleTokenVariant(first, aSingleVariantMask, nullptr)) {
+      return false;
+    }
     AppendValue(aStart, first);
     AppendValue(aEnd, first);
     return true;
   }
-  if (ParseNonNegativeVariant(first, aPairVariantMask, nullptr) !=
-        CSSParseResult::Ok) {
-    return false;
-  }
+
+  // First value parsed; an absent second value means both sides get it.
   nsCSSValue second;
-  auto result = ParseNonNegativeVariant(second, aPairVariantMask, nullptr);
-  if (result == CSSParseResult::Error) {
+  auto secondResult =
+    ParseNonNegativeVariant(second, aPairVariantMask, nullptr);
+  if (secondResult == CSSParseResult::Error) {
     return false;
   }
   AppendValue(aStart, first);
   AppendValue(aEnd,
-              result == CSSParseResult::NotFound ? first : second);
+              secondResult == CSSParseResult::NotFound ? first : second);
   return true;
 }
 
