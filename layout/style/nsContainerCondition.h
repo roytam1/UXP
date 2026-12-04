@@ -125,6 +125,13 @@ struct nsContainerConditionPair
   RefPtr<nsContainerCondition> mCondition;
 };
 
+// The comma-separated alternatives of one @container block.  Any of them may
+// match.
+using nsContainerConditionGroup = nsTArray<nsContainerConditionPair>;
+// The @container blocks a rule sits in, outermost first.  Every group must
+// match; nesting is a conjunction even though a group is a disjunction.
+using nsContainerConditionSet = nsTArray<nsContainerConditionGroup>;
+
 class nsContainerCondition final
 {
 public:
