@@ -2383,6 +2383,10 @@ status_t MPEG4Extractor::parseMetaData(off64_t offset, size_t size) {
         case FOURCC('-', '-', '-', '-'):
         {
             buffer[size] = '\0';
+            if (size < 8) {
+                // We need at least 8 bytes here for the data block.
+                return ERROR_MALFORMED;
+            }
             switch (mPath[5]) {
                 case FOURCC('m', 'e', 'a', 'n'):
                     mLastCommentMean.setTo((const char *)buffer + 4);
