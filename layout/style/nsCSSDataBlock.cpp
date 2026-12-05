@@ -221,6 +221,14 @@ TryToStartImageLoad(const nsCSSValue& aValue, nsIDocument* aDocument,
                     nsStyleContext* aContext, nsCSSPropertyID aProperty,
                     bool aForTokenStream)
 {
+  if (aValue.GetUnit() == eCSSUnit_LightDark) {
+    const nsCSSValue::Array* arr = aValue.GetArrayValue();
+    TryToStartImageLoad(arr->Item(0), aDocument, aContext, aProperty,
+                        aForTokenStream);
+    TryToStartImageLoad(arr->Item(1), aDocument, aContext, aProperty,
+                        aForTokenStream);
+    return;
+  }
   if (aValue.GetUnit() == eCSSUnit_List) {
     for (const nsCSSValueList* l = aValue.GetListValue(); l; l = l->mNext) {
       TryToStartImageLoad(l->mValue, aDocument, aContext, aProperty,

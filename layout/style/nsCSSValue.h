@@ -460,6 +460,7 @@ enum nsCSSUnit {
                                   //  parameters.  First elem of array is name,
                                   //  an nsCSSKeyword as eCSSUnit_Enumerated,
                                   //  the rest of the values are arguments.
+  eCSSUnit_LightDark    = 27,     // (nsCSSValue::Array*) light-dark(light, dark)
 
   // The top level of a calc() expression is eCSSUnit_Calc.  All
   // remaining eCSSUnit_Calc_* units only occur inside these toplevel

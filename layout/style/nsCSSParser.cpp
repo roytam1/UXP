@@ -1624,6 +1624,8 @@ protected:
                       const nsCSSPropertyID aPropIDs[], int32_t aNumIDs);
 
   CSSParseResult ParseColor(nsCSSValue& aValue);
+  CSSParseResult ParseLightDarkColor(nsCSSValue& aValue);
+  CSSParseResult ParseLightDarkImage(nsCSSValue& aValue, uint32_t aVariantMask);
   CSSParseResult ParseColorMixPercentage(float& aWeight);
 
   template<typename ComponentType>
@@ -8643,6 +8645,66 @@ CSSParserImpl::ParseColorMixPercentage(float& aWeight)
 }
 
 CSSParseResult
+CSSParserImpl::ParseLightDarkColor(nsCSSValue& aValue)
+{
+  nsCSSValue lightVal;
+  if (ParseColor(lightVal) != CSSParseResult::Ok) {
+    SkipUntil(')');
+    return CSSParseResult::Error;
+  }
+  if (!ExpectSymbol(',', true)) {
+    SkipUntil(')');
+    return CSSParseResult::Error;
+  }
+  nsCSSValue darkVal;
+  if (ParseColor(darkVal) != CSSParseResult::Ok) {
+    SkipUntil(')');
+    return CSSParseResult::Error;
+  }
+  if (!ExpectSymbol(')', true)) {
+    SkipUntil(')');
+    return CSSParseResult::Error;
+  }
+  RefPtr<nsCSSValue::Array> arr = nsCSSValue::Array::Create(2);
+  arr->Item(0) = lightVal;
+  arr->Item(1) = darkVal;
+  aValue.SetArrayValue(arr, eCSSUnit_LightDark);
+  return CSSParseResult::Ok;
+}
+
+CSSParseResult
+CSSParserImpl::ParseLightDarkImage(nsCSSValue& aValue, uint32_t aVariantMask)
+{
+  uint32_t imageMask =
+    (aVariantMask & (VARIANT_URL | VARIANT_GRADIENT |
+                     VARIANT_IMAGE_RECT | VARIANT_ELEMENT)) |
+    VARIANT_NONE;
+  nsCSSValue lightVal;
+  if (ParseVariant(lightVal, imageMask, nullptr) != CSSParseResult::Ok) {
+    SkipUntil(')');
+    return CSSParseResult::Error;
+  }
+  if (!ExpectSymbol(',', true)) {
+    SkipUntil(')');
+    return CSSParseResult::Error;
+  }
+  nsCSSValue darkVal;
+  if (ParseVariant(darkVal, imageMask, nullptr) != CSSParseResult::Ok) {
+    SkipUntil(')');
+    return CSSParseResult::Error;
+  }
+  if (!ExpectSymbol(')', true)) {
+    SkipUntil(')');
+    return CSSParseResult::Error;
+  }
+  RefPtr<nsCSSValue::Array> arr = nsCSSValue::Array::Create(2);
+  arr->Item(0) = lightVal;
+  arr->Item(1) = darkVal;
+  aValue.SetArrayValue(arr, eCSSUnit_LightDark);
+  return CSSParseResult::Ok;
+}
+
+CSSParseResult
 CSSParserImpl::ParseColor(nsCSSValue& aValue)
 {
   if (!GetToken(true)) {
@@ -8697,6 +8759,9 @@ CSSParserImpl::ParseColor(nsCSSValue& aValue)
       break;
     case eCSSToken_Function: {
       // check for color-mix function
+      if (mToken.mIdent.LowerCaseEqualsLiteral("light-dark")) {
+        return ParseLightDarkColor(aValue);
+      }
       if (mToken.mIdent.LowerCaseEqualsLiteral("color-mix")) {
         // parse color-mix function
         if (!GetToken(true)) {
@@ -10145,6 +10210,27 @@ CSSParserImpl::ParseVariant(nsCSSValue& aValue,
       return CSSParseResult::Error;
     }
     return CSSParseResult::Ok;
+  }
+  if (eCSSToken_Function == tk->mType &&
+      tk->mIdent.LowerCaseEqualsLiteral("light-dark")) {
+    bool allowColor = (aVariantMask & VARIANT_COLOR) != 0;
+    bool allowImage = (aVariantMask & (VARIANT_URL | VARIANT_GRADIENT |
+                                       VARIANT_IMAGE_RECT | VARIANT_ELEMENT)) != 0;
+    if (allowColor && allowImage) {
+      CSSParserInputState state;
+      SaveInputState(state);
+      if (ParseLightDarkColor(aValue) == CSSParseResult::Ok) {
+        return CSSParseResult::Ok;
+      }
+      RestoreSavedInputState(state);
+      return ParseLightDarkImage(aValue, aVariantMask);
+    }
+    if (allowColor) {
+      return ParseLightDarkColor(aValue);
+    }
+    if (allowImage) {
+      return ParseLightDarkImage(aValue, aVariantMask);
+    }
   }
   if ((aVariantMask & VARIANT_COLOR) != 0) {
     if (mHashlessColorQuirk || // NONSTANDARD: Nav interprets 'xxyyzz' values even without '#' prefix

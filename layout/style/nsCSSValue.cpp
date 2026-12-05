@@ -1685,6 +1685,17 @@ nsCSSValue::AppendToString(nsCSSPropertyID aProperty, nsAString& aResult,
   /* Although Function is backed by an Array, we'll handle it separately
    * because it's a bit quirky.
    */
+  else if (eCSSUnit_LightDark == unit) {
+    const nsCSSValue::Array* array = GetArrayValue();
+    MOZ_ASSERT(array->Count() == 2,
+               "light-dark() must have exactly 2 arguments.");
+    aResult.AppendLiteral("light-dark(");
+    array->Item(0).AppendToString(aProperty, aResult, aSerialization);
+    aResult.AppendLiteral(", ");
+    array->Item(1).AppendToString(aProperty, aResult, aSerialization);
+    aResult.Append(char16_t(')'));
+    return;
+  }
   else if (eCSSUnit_Function == unit) {
     const nsCSSValue::Array* array = GetArrayValue();
     MOZ_ASSERT(array->Count() >= 1,
@@ -2349,6 +2360,7 @@ nsCSSValue::AppendToString(nsCSSPropertyID aProperty, nsAString& aResult,
     case eCSSUnit_Local_Font:   break;
     case eCSSUnit_Font_Format:  break;
     case eCSSUnit_Function:     break;
+    case eCSSUnit_LightDark:    break;
     case eCSSUnit_Calc:         break;
     case eCSSUnit_Calc_Plus:    break;
     case eCSSUnit_Calc_Minus:   break;
@@ -2501,6 +2513,7 @@ nsCSSValue::SizeOfExcludingThis(mozilla::MallocSizeOf aMallocSizeOf) const
     case eCSSUnit_Steps:
     case eCSSUnit_Symbols:
     case eCSSUnit_Function:
+    case eCSSUnit_LightDark:
     case eCSSUnit_Calc:
     case eCSSUnit_Calc_Plus:
     case eCSSUnit_Calc_Minus:

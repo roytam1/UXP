@@ -1687,6 +1687,36 @@ MixColorsInOklch(css::OklchColor aColor1, float aAlpha1,
 }
 
 static bool
+IsDarkColorScheme(nsStyleContext* aContext, nsPresContext* aPresContext)
+{
+  uint8_t scheme = NS_STYLE_COLOR_SCHEME_NORMAL;
+  if (aContext) {
+    scheme = aContext->StyleVisibility()->mColorScheme;
+  }
+  if (scheme == NS_STYLE_COLOR_SCHEME_NORMAL && aPresContext &&
+      aPresContext->Document()) {
+    scheme = aPresContext->Document()->GetMetaColorScheme();
+  }
+
+  bool hasLight = (scheme & NS_STYLE_COLOR_SCHEME_LIGHT) != 0;
+  bool hasDark = (scheme & NS_STYLE_COLOR_SCHEME_DARK) != 0;
+  if (hasLight && hasDark) {
+    int32_t pref = Preferences::GetInt("browser.display.prefers_color_scheme", 1);
+    if (pref == 2) {
+      return true;
+    }
+    if (pref == 1) {
+      return false;
+    }
+    if (pref == 3) {
+      return Preferences::GetInt("ui.color_scheme", 1) == 2;
+    }
+    return (scheme & NS_STYLE_COLOR_SCHEME_DARK_FIRST) != 0;
+  }
+  return hasDark;
+}
+
+static bool
 SetColor(const nsCSSValue& aValue,
          const nscolor aParentColor,
          nsPresContext* aPresContext,
@@ -1770,6 +1800,15 @@ SetColor(const nsCSSValue& aValue,
     aResult = aParentColor;
     result = true;
     aConditions.SetUncacheable();
+  } else if (eCSSUnit_LightDark == unit) {
+    aConditions.SetUncacheable();
+    const nsCSSValue::Array* arr = aValue.GetArrayValue();
+    MOZ_ASSERT(arr && arr->Count() == 2,
+               "light-dark() must have exactly 2 arguments");
+    const nsCSSValue& chosen =
+      IsDarkColorScheme(aContext, aPresContext) ? arr->Item(1) : arr->Item(0);
+    result = SetColor(chosen, aParentColor, aPresContext, aContext,
+                      aResult, aConditions);
   } else if (eCSSUnit_ColorMix == unit) {
     const mozilla::css::ColorMixValue* colorMix = aValue.GetColorMixValue();
     if (colorMix) {
@@ -2208,6 +2247,21 @@ static void SetStyleImage(nsStyleContext* aStyleContext,
     case eCSSUnit_Element:
       aResult.SetElementId(aValue.GetStringBufferValue());
       break;
+    case eCSSUnit_LightDark:
+    {
+      aConditions.SetUncacheable();
+      const nsCSSValue::Array* arr = aValue.GetArrayValue();
+      MOZ_ASSERT(arr && arr->Count() == 2,
+                 "light-dark() must have exactly 2 arguments");
+      const nsCSSValue& chosen =
+        IsDarkColorScheme(aStyleContext, aStyleContext->PresContext())
+          ? arr->Item(1)
+          : arr->Item(0);
+      if (chosen.GetUnit() != eCSSUnit_None) {
+        SetStyleImage(aStyleContext, chosen, aResult, aConditions);
+      }
+      break;
+    }
     case eCSSUnit_Initial:
     case eCSSUnit_Unset:
     case eCSSUnit_Revert:
@@ -9611,8 +9665,17 @@ nsRuleNode::ComputeListData(void* aStartStruct,
       NS_NOTREACHED("Unexpected value unit");
   }
 
-  // list-style-image: url, none, inherit
+  // list-style-image: url, none, inherit, light-dark()
   const nsCSSValue* imageValue = aRuleData->ValueForListStyleImage();
+  while (eCSSUnit_LightDark == imageValue->GetUnit()) {
+    conditions.SetUncacheable();
+    const nsCSSValue::Array* arr = imageValue->GetArrayValue();
+    MOZ_ASSERT(arr && arr->Count() == 2,
+               "light-dark() must have exactly 2 arguments");
+    imageValue = IsDarkColorScheme(aContext, mPresContext)
+                   ? &arr->Item(1)
+                   : &arr->Item(0);
+  }
   if (eCSSUnit_Image == imageValue->GetUnit()) {
     SetStyleImageRequest([&](nsStyleImageRequest* req) {
       list->mListStyleImage = req;
