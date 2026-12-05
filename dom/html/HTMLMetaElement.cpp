@@ -11,6 +11,9 @@
 #include "nsStyleConsts.h"
 #include "nsIContentSecurityPolicy.h"
 #include "nsIDOMDocument.h"
+#include "nsIPresShell.h"
+#include "nsPresContext.h"
+#include "nsWhitespaceTokenizer.h"
 
 NS_IMPL_NS_NEW_HTML_ELEMENT(Meta)
 
@@ -58,6 +61,94 @@ HTMLMetaElement::SetMetaReferrer(nsIDocument* aDocument)
   return NS_OK;
 }
 
+static bool
+ParseMetaColorSchemeContent(const nsAString& aContent, uint8_t& aOutScheme)
+{
+  nsWhitespaceTokenizer tokenizer(aContent);
+  uint8_t scheme = NS_STYLE_COLOR_SCHEME_NORMAL;
+  bool sawOnly = false;
+  bool onlyAfter = false;
+  uint32_t itemCount = 0;
+
+  while (tokenizer.hasMoreTokens()) {
+    const nsDependentSubstring token = tokenizer.nextToken();
+    if (token.LowerCaseEqualsLiteral("normal")) {
+      if (sawOnly || itemCount > 0 || tokenizer.hasMoreTokens()) {
+        return false;
+      }
+      aOutScheme = NS_STYLE_COLOR_SCHEME_NORMAL;
+      return true;
+    }
+    if (token.LowerCaseEqualsLiteral("only")) {
+      if (sawOnly) {
+        return false;
+      }
+      sawOnly = true;
+      if (itemCount > 0) {
+        onlyAfter = true;
+      }
+      continue;
+    }
+    if (onlyAfter) {
+      return false;
+    }
+    if (token.LowerCaseEqualsLiteral("light")) {
+      scheme |= NS_STYLE_COLOR_SCHEME_LIGHT;
+    } else if (token.LowerCaseEqualsLiteral("dark")) {
+      if (!(scheme & NS_STYLE_COLOR_SCHEME_LIGHT) &&
+          !(scheme & NS_STYLE_COLOR_SCHEME_DARK)) {
+        scheme |= NS_STYLE_COLOR_SCHEME_DARK_FIRST;
+      }
+      scheme |= NS_STYLE_COLOR_SCHEME_DARK;
+    }
+    ++itemCount;
+  }
+
+  if (itemCount == 0) {
+    return false;
+  }
+  if (sawOnly) {
+    scheme |= NS_STYLE_COLOR_SCHEME_ONLY;
+  }
+  aOutScheme = scheme;
+  return true;
+}
+
+static void
+RestyleForMetaColorScheme(nsIDocument* aDocument)
+{
+  nsIPresShell* shell = aDocument->GetShell();
+  if (!shell || shell->IsDestroying()) {
+    return;
+  }
+  if (nsPresContext* pc = shell->GetPresContext()) {
+    pc->RebuildAllStyleData(nsChangeHint(0), eRestyle_Subtree);
+  }
+}
+
+static void
+ApplyMetaColorScheme(HTMLMetaElement* aMeta, nsIDocument* aDocument)
+{
+  if (!aDocument ||
+      !aMeta->AttrValueIs(kNameSpaceID_None, nsGkAtoms::name,
+                          NS_LITERAL_STRING("color-scheme"), eIgnoreCase)) {
+    return;
+  }
+  uint8_t scheme = NS_STYLE_COLOR_SCHEME_NORMAL;
+  nsAutoString content;
+  if (aMeta->HasAttr(kNameSpaceID_None, nsGkAtoms::content) &&
+      NS_SUCCEEDED(aMeta->GetContent(content)) &&
+      !content.IsEmpty()) {
+    if (!ParseMetaColorSchemeContent(content, scheme)) {
+      return;
+    }
+  }
+  if (aDocument->GetMetaColorScheme() != scheme) {
+    aDocument->SetMetaColorScheme(scheme);
+    RestyleForMetaColorScheme(aDocument);
+  }
+}
+
 nsresult
 HTMLMetaElement::AfterSetAttr(int32_t aNameSpaceID, nsIAtom* aName,
                               const nsAttrValue* aValue,
@@ -82,6 +173,7 @@ HTMLMetaElement::AfterSetAttr(int32_t aNameSpaceID, nsIAtom* aName,
     if (NS_WARN_IF(NS_FAILED(rv))) {
       return rv;
     }
+    ApplyMetaColorScheme(this, document);
   }
 
   return nsGenericHTMLElement::AfterSetAttr(aNameSpaceID, aName,
@@ -143,6 +235,7 @@ HTMLMetaElement::BindToTree(nsIDocument* aDocument, nsIContent* aParent,
   if (NS_WARN_IF(NS_FAILED(rv))) {
     return rv;
   }
+  ApplyMetaColorScheme(this, aDocument);
   CreateAndDispatchEvent(aDocument, NS_LITERAL_STRING("DOMMetaAdded"));
   return rv;
 }
@@ -151,6 +244,13 @@ void
 HTMLMetaElement::UnbindFromTree(bool aDeep, bool aNullParent)
 {
   nsCOMPtr<nsIDocument> oldDoc = GetUncomposedDoc();
+  if (oldDoc &&
+      AttrValueIs(kNameSpaceID_None, nsGkAtoms::name,
+                  NS_LITERAL_STRING("color-scheme"), eIgnoreCase) &&
+      oldDoc->GetMetaColorScheme() != NS_STYLE_COLOR_SCHEME_NORMAL) {
+    oldDoc->SetMetaColorScheme(NS_STYLE_COLOR_SCHEME_NORMAL);
+    RestyleForMetaColorScheme(oldDoc);
+  }
   CreateAndDispatchEvent(oldDoc, NS_LITERAL_STRING("DOMMetaRemoved"));
   nsGenericHTMLElement::UnbindFromTree(aDeep, aNullParent);
 }
