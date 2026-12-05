@@ -6798,22 +6798,32 @@ nsComputedDOMStyle::CreatePrimitiveValueForStyleFilter(
 }
 
 already_AddRefed<CSSValue>
-nsComputedDOMStyle::DoGetFilter()
+nsComputedDOMStyle::GetFilterValue(const nsTArray<nsStyleFilter>& aFilters)
 {
-  const nsTArray<nsStyleFilter>& filters = StyleEffects()->mFilters;
-
-  if (filters.IsEmpty()) {
+  if (aFilters.IsEmpty()) {
     RefPtr<nsROCSSPrimitiveValue> value = new nsROCSSPrimitiveValue;
     value->SetIdent(eCSSKeyword_none);
     return value.forget();
   }
 
   RefPtr<nsDOMCSSValueList> valueList = GetROCSSValueList(false);
-  for(uint32_t i = 0; i < filters.Length(); i++) {
-    RefPtr<CSSValue> value = CreatePrimitiveValueForStyleFilter(filters[i]);
+  for (uint32_t i = 0; i < aFilters.Length(); i++) {
+    RefPtr<CSSValue> value = CreatePrimitiveValueForStyleFilter(aFilters[i]);
     valueList->AppendCSSValue(value.forget());
   }
   return valueList.forget();
+}
+
+already_AddRefed<CSSValue>
+nsComputedDOMStyle::DoGetFilter()
+{
+  return GetFilterValue(StyleEffects()->mFilters);
+}
+
+already_AddRefed<CSSValue>
+nsComputedDOMStyle::DoGetBackdropFilter()
+{
+  return GetFilterValue(StyleEffects()->mBackdropFilters);
 }
 
 already_AddRefed<CSSValue>

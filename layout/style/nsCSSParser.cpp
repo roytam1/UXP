@@ -1864,7 +1864,7 @@ protected:
   bool ParseTransformOrigin(bool aPerspective);
 
   /* Functions for filter parsing */
-  bool ParseFilter();
+  bool ParseFilter(nsCSSPropertyID aPropID);
   bool ParseSingleFilter(nsCSSValue* aValue);
   bool ParseDropShadow(nsCSSValue* aValue);
 
@@ -14317,8 +14317,9 @@ CSSParserImpl::ParsePropertyByFunction(nsCSSPropertyID aPropID)
     return ParseCounterData(aPropID);
   case eCSSProperty_cursor:
     return ParseCursor();
+  case eCSSProperty_backdrop_filter:
   case eCSSProperty_filter:
-    return ParseFilter();
+    return ParseFilter(aPropID);
   case eCSSProperty_flex:
     return ParseFlex();
   case eCSSProperty_flex_flow:
@@ -20150,7 +20151,7 @@ CSSParserImpl::ParseSingleFilter(nsCSSValue* aValue)
  * e.g. filter: url(#my-filter);
  */
 bool
-CSSParserImpl::ParseFilter()
+CSSParserImpl::ParseFilter(nsCSSPropertyID aPropID)
 {
   nsCSSValue value;
   // 'inherit', 'initial', 'unset', 'revert', and 'none' must be alone
@@ -20174,7 +20175,7 @@ CSSParserImpl::ParseFilter()
       cur = cur->mNext;
     }
   }
-  AppendValue(eCSSProperty_filter, value);
+  AppendValue(aPropID, value);
   return true;
 }
 

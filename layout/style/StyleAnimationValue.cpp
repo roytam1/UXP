@@ -4387,10 +4387,14 @@ StyleAnimationValue::ExtractComputedValue(nsCSSPropertyID aProperty,
           break;
         }
 
+        case eCSSProperty_backdrop_filter:
         case eCSSProperty_filter: {
           const nsStyleEffects* effects =
             static_cast<const nsStyleEffects*>(styleStruct);
-          const nsTArray<nsStyleFilter>& filters = effects->mFilters;
+          const nsTArray<nsStyleFilter>& filters =
+            (aProperty == eCSSProperty_backdrop_filter)
+              ? effects->mBackdropFilters
+              : effects->mFilters;
           nsAutoPtr<nsCSSValueList> result;
           nsCSSValueList **resultTail = getter_Transfers(result);
           for (uint32_t i = 0; i < filters.Length(); ++i) {
