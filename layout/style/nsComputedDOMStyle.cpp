@@ -1110,6 +1110,48 @@ nsComputedDOMStyle::DoGetColorAdjust()
 }
 
 already_AddRefed<CSSValue>
+nsComputedDOMStyle::DoGetColorScheme()
+{
+  uint8_t scheme = StyleVisibility()->mColorScheme;
+  RefPtr<nsROCSSPrimitiveValue> val = new nsROCSSPrimitiveValue;
+  if (scheme == NS_STYLE_COLOR_SCHEME_NORMAL) {
+    val->SetIdent(eCSSKeyword_normal);
+    return val.forget();
+  }
+
+  nsAutoString result;
+  bool hasLight = (scheme & NS_STYLE_COLOR_SCHEME_LIGHT) != 0;
+  bool hasDark = (scheme & NS_STYLE_COLOR_SCHEME_DARK) != 0;
+  bool darkFirst = (scheme & NS_STYLE_COLOR_SCHEME_DARK_FIRST) != 0;
+  if (hasLight && hasDark) {
+    if (darkFirst) {
+      result.AssignLiteral("dark light");
+    } else {
+      result.AssignLiteral("light dark");
+    }
+  } else if (hasLight) {
+    result.AssignLiteral("light");
+  } else if (hasDark) {
+    result.AssignLiteral("dark");
+  }
+
+  if ((scheme & NS_STYLE_COLOR_SCHEME_ONLY) != 0) {
+    if (!result.IsEmpty()) {
+      result.AppendLiteral(" only");
+    } else {
+      result.AssignLiteral("only");
+    }
+  }
+
+  if (result.IsEmpty()) {
+    val->SetIdent(eCSSKeyword_normal);
+  } else {
+    val->SetString(result);
+  }
+  return val.forget();
+}
+
+already_AddRefed<CSSValue>
 nsComputedDOMStyle::DoGetOpacity()
 {
   RefPtr<nsROCSSPrimitiveValue> val = new nsROCSSPrimitiveValue;

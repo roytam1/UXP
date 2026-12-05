@@ -1458,6 +1458,7 @@ protected:
   bool ParseAlignJustifySelf(nsCSSPropertyID aPropID);
   // parsing 'align/justify-content' from the css-align spec
   bool ParseAlignJustifyContent(nsCSSPropertyID aPropID);
+  bool ParseColorScheme();
   bool ParsePlaceContent();
   bool ParsePlaceItems();
   bool ParsePlaceSelf();
@@ -14051,9 +14052,88 @@ CSSParserImpl::ParseProperty(nsCSSPropertyID aPropID)
 }
 
 bool
+CSSParserImpl::ParseColorScheme()
+{
+  nsCSSValue val;
+  if (ParseVariant(val, VARIANT_INHERIT, nullptr) == CSSParseResult::Ok) {
+    if (!ExpectEndProperty()) {
+      return false;
+    }
+    AppendValue(eCSSProperty_color_scheme, val);
+    return true;
+  }
+
+  uint8_t scheme = NS_STYLE_COLOR_SCHEME_NORMAL;
+  bool sawNormal = false;
+  bool sawOnly = false;
+  bool onlyAfter = false;
+  uint32_t itemCount = 0;
+
+  while (GetToken(true)) {
+    if (mToken.mType != eCSSToken_Ident) {
+      UngetToken();
+      break;
+    }
+    if (mToken.mIdent.LowerCaseEqualsLiteral("normal")) {
+      if (sawNormal || sawOnly || itemCount > 0) {
+        return false;
+      }
+      sawNormal = true;
+      break;
+    }
+    if (mToken.mIdent.LowerCaseEqualsLiteral("only")) {
+      if (sawOnly) {
+        return false;
+      }
+      sawOnly = true;
+      if (itemCount > 0) {
+        onlyAfter = true;
+      }
+      continue;
+    }
+    if (onlyAfter) {
+      return false;
+    }
+    if (mToken.mIdent.LowerCaseEqualsLiteral("inherit") ||
+        mToken.mIdent.LowerCaseEqualsLiteral("initial") ||
+        mToken.mIdent.LowerCaseEqualsLiteral("unset") ||
+        mToken.mIdent.LowerCaseEqualsLiteral("revert") ||
+        mToken.mIdent.LowerCaseEqualsLiteral("revert-layer") ||
+        mToken.mIdent.LowerCaseEqualsLiteral("default")) {
+      return false;
+    }
+    if (mToken.mIdent.LowerCaseEqualsLiteral("light")) {
+      scheme |= NS_STYLE_COLOR_SCHEME_LIGHT;
+    } else if (mToken.mIdent.LowerCaseEqualsLiteral("dark")) {
+      if (!(scheme & NS_STYLE_COLOR_SCHEME_LIGHT) &&
+          !(scheme & NS_STYLE_COLOR_SCHEME_DARK)) {
+        scheme |= NS_STYLE_COLOR_SCHEME_DARK_FIRST;
+      }
+      scheme |= NS_STYLE_COLOR_SCHEME_DARK;
+    }
+    ++itemCount;
+  }
+
+  if (!sawNormal && itemCount == 0) {
+    return false;
+  }
+  if (!ExpectEndProperty()) {
+    return false;
+  }
+  if (!sawNormal && sawOnly) {
+    scheme |= NS_STYLE_COLOR_SCHEME_ONLY;
+  }
+  val.SetIntValue(int32_t(scheme), eCSSUnit_Enumerated);
+  AppendValue(eCSSProperty_color_scheme, val);
+  return true;
+}
+
+bool
 CSSParserImpl::ParsePropertyByFunction(nsCSSPropertyID aPropID)
 {
   switch (aPropID) {  // handle shorthand or multiple properties
+  case eCSSProperty_color_scheme:
+    return ParseColorScheme();
   case eCSSProperty_place_content:
     return ParsePlaceContent();
   case eCSSProperty_place_items:

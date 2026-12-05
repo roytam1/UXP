@@ -8192,6 +8192,12 @@ nsRuleNode::ComputeVisibilityData(void* aStartStruct,
            parentVisibility->mColorAdjust,
            NS_STYLE_COLOR_ADJUST_ECONOMY);
 
+  SetValue(*aRuleData->ValueForColorScheme(), visibility->mColorScheme,
+           conditions,
+           SETVAL_ENUMERATED | SETVAL_UNSET_INHERIT,
+           parentVisibility->mColorScheme,
+           NS_STYLE_COLOR_SCHEME_NORMAL);
+
   COMPUTE_END_INHERITED(Visibility, visibility)
 }
 
