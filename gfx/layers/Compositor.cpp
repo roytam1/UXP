@@ -4,6 +4,11 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include "mozilla/layers/Compositor.h"
+#include "mozilla/layers/LayersMessages.h"
+#include "mozilla/gfx/Filters.h"
+#include "FilterSupport.h"
+#include "nsStyleConsts.h"
+#include <cmath>
 #include "base/message_loop.h"          // for MessageLoop
 #include "mozilla/layers/CompositorBridgeParent.h"  // for CompositorBridgeParent
 #include "mozilla/layers/Effects.h"     // for Effect, EffectChain, etc
@@ -590,6 +595,101 @@ Compositor::IsValid() const
 void
 Compositor::SetDispAcquireFence(Layer* aLayer)
 {
+}
+
+/* static */ void
+Compositor::ApplyBackdropFiltersToDrawTarget(
+  gfx::DrawTarget* aDestDT,
+  gfx::SourceSurface* aBackdropSnapshot,
+  const gfx::IntRect& aCopyRect,
+  const nsTArray<BackdropFilterOp>& aFilters,
+  gfx::Float aOpacity)
+{
+  if (!aDestDT || !aBackdropSnapshot || aCopyRect.IsEmpty() || aFilters.IsEmpty()) {
+    return;
+  }
+
+  RefPtr<gfx::FilterNode> current =
+    aDestDT->CreateFilter(gfx::FilterType::TRANSFORM);
+  if (!current) {
+    return;
+  }
+  current->SetInput(gfx::IN_TRANSFORM_IN, aBackdropSnapshot);
+  current->SetAttribute(gfx::ATT_TRANSFORM_MATRIX, gfx::Matrix());
+
+  for (uint32_t i = 0; i < aFilters.Length(); ++i) {
+    const BackdropFilterOp& op = aFilters[i];
+    RefPtr<gfx::FilterNode> next;
+
+    switch (op.type()) {
+      case NS_STYLE_FILTER_BLUR: {
+        if (op.param() > 0.0f) {
+          next = aDestDT->CreateFilter(gfx::FilterType::GAUSSIAN_BLUR);
+          if (next) {
+            next->SetAttribute(gfx::ATT_GAUSSIAN_BLUR_STD_DEVIATION, op.param());
+            next->SetInput(gfx::IN_GAUSSIAN_BLUR_IN, current);
+          }
+        }
+        break;
+      }
+      case NS_STYLE_FILTER_BRIGHTNESS:
+      case NS_STYLE_FILTER_CONTRAST:
+      case NS_STYLE_FILTER_GRAYSCALE:
+      case NS_STYLE_FILTER_SEPIA:
+      case NS_STYLE_FILTER_SATURATE:
+      case NS_STYLE_FILTER_HUE_ROTATE:
+      case NS_STYLE_FILTER_INVERT:
+      case NS_STYLE_FILTER_OPACITY: {
+        gfx::Matrix5x4 m;
+        if (gfx::FilterSupport::ComputeColorMatrixForCSSFilter(
+              op.type(), op.param(), m)) {
+          next = aDestDT->CreateFilter(gfx::FilterType::COLOR_MATRIX);
+          if (next) {
+            next->SetAttribute(gfx::ATT_COLOR_MATRIX_MATRIX, m);
+            next->SetInput(gfx::IN_COLOR_MATRIX_IN, current);
+          }
+        }
+        break;
+      }
+      case NS_STYLE_FILTER_DROP_SHADOW: {
+        RefPtr<gfx::FilterNode> blur =
+          aDestDT->CreateFilter(gfx::FilterType::GAUSSIAN_BLUR);
+        RefPtr<gfx::FilterNode> offset =
+          aDestDT->CreateFilter(gfx::FilterType::TRANSFORM);
+        RefPtr<gfx::FilterNode> composite =
+          aDestDT->CreateFilter(gfx::FilterType::COMPOSITE);
+        if (blur && offset && composite) {
+          blur->SetAttribute(gfx::ATT_GAUSSIAN_BLUR_STD_DEVIATION,
+                             std::max(0.0f, op.param()));
+          blur->SetInput(gfx::IN_GAUSSIAN_BLUR_IN, current);
+          offset->SetAttribute(gfx::ATT_TRANSFORM_MATRIX,
+                               gfx::Matrix::Translation(op.offsetX(), op.offsetY()));
+          offset->SetInput(gfx::IN_TRANSFORM_IN, blur);
+          composite->SetAttribute(gfx::ATT_COMPOSITE_OPERATOR,
+                                  (uint32_t)gfx::COMPOSITE_OPERATOR_OVER);
+          composite->SetInput(0, offset);
+          composite->SetInput(1, current);
+          next = composite;
+        }
+        break;
+      }
+      default:
+        break;
+    }
+
+    if (next) {
+      current = next;
+    }
+  }
+
+  aDestDT->PushClipRect(gfx::Rect(aCopyRect));
+  gfx::CompositionOp op = (aOpacity >= 1.0f)
+    ? gfx::CompositionOp::OP_SOURCE
+    : gfx::CompositionOp::OP_OVER;
+  aDestDT->DrawFilter(current, gfx::Rect(aCopyRect),
+                      gfx::Point(aCopyRect.x, aCopyRect.y),
+                      gfx::DrawOptions(aOpacity, op));
+  aDestDT->PopClip();
 }
 
 } // namespace layers

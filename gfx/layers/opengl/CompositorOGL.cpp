@@ -1919,5 +1919,101 @@ PerFrameTexturePoolOGL::EndFrame()
   mCreatedTextures.Clear();
 }
 
+void
+CompositorOGL::ApplyBackdropFilters(const gfx::Rect& aRect,
+                                    const gfx::IntRect& aClipRect,
+                                    const gfx::Matrix4x4& aTransform,
+                                    const nsTArray<BackdropFilterOp>& aFilters,
+                                    gfx::Float aOpacity)
+{
+  if (!mCurrentRenderTarget || aFilters.IsEmpty()) {
+    return;
+  }
+
+  gfx::Matrix4x4 backdropTransform;
+  gfx::IntRect copyRect = ComputeBackdropCopyRect(aRect, aClipRect, aTransform,
+                                                  &backdropTransform);
+  if (copyRect.IsEmpty()) {
+    return;
+  }
+
+  int32_t blurPad = 0;
+  for (uint32_t i = 0; i < aFilters.Length(); ++i) {
+    if (aFilters[i].type() == NS_STYLE_FILTER_BLUR ||
+        aFilters[i].type() == NS_STYLE_FILTER_DROP_SHADOW) {
+      blurPad += static_cast<int32_t>(std::ceil(aFilters[i].param() * 3.0f));
+    }
+  }
+
+  gfx::IntSize rtSize = mCurrentRenderTarget->GetSize();
+  gfx::IntRect readRect = copyRect;
+  readRect.Inflate(blurPad);
+  readRect = readRect.Intersect(gfx::IntRect(0, 0, rtSize.width, rtSize.height));
+  if (readRect.IsEmpty()) {
+    return;
+  }
+
+  RefPtr<gfx::DataSourceSurface> readback =
+    gfx::Factory::CreateDataSourceSurface(readRect.Size(),
+                                          gfx::SurfaceFormat::B8G8R8A8);
+  if (!readback) {
+    return;
+  }
+
+  gfx::DataSourceSurface::MappedSurface map;
+  if (!readback->Map(gfx::DataSourceSurface::READ_WRITE, &map)) {
+    return;
+  }
+
+  mGLContext->MakeCurrent();
+  mGLContext->fBindFramebuffer(LOCAL_GL_FRAMEBUFFER,
+                               mCurrentRenderTarget->GetFBO());
+  mGLContext->fReadPixels(readRect.x, readRect.y,
+                          readRect.width, readRect.height,
+                          LOCAL_GL_BGRA, LOCAL_GL_UNSIGNED_BYTE, map.mData);
+
+  gfx::IntRect localCopyRect = copyRect - readRect.TopLeft();
+  RefPtr<gfx::DrawTarget> dt =
+    gfx::Factory::CreateDrawTargetForData(gfx::BackendType::SKIA,
+                                          map.mData,
+                                          readRect.Size(),
+                                          map.mStride,
+                                          gfx::SurfaceFormat::B8G8R8A8);
+  if (dt) {
+    RefPtr<gfx::SourceSurface> snap = dt->Snapshot();
+    if (snap) {
+      ApplyBackdropFiltersToDrawTarget(dt, snap, localCopyRect, aFilters, 1.0f);
+      dt->Flush();
+    }
+  }
+
+  GLuint tex = 0;
+  mGLContext->fGenTextures(1, &tex);
+  mGLContext->fBindTexture(LOCAL_GL_TEXTURE_2D, tex);
+  mGLContext->fTexParameteri(LOCAL_GL_TEXTURE_2D, LOCAL_GL_TEXTURE_MIN_FILTER,
+                             LOCAL_GL_LINEAR);
+  mGLContext->fTexParameteri(LOCAL_GL_TEXTURE_2D, LOCAL_GL_TEXTURE_MAG_FILTER,
+                             LOCAL_GL_LINEAR);
+  mGLContext->fTexImage2D(LOCAL_GL_TEXTURE_2D, 0, LOCAL_GL_RGBA,
+                          readRect.width, readRect.height, 0,
+                          LOCAL_GL_BGRA, LOCAL_GL_UNSIGNED_BYTE, map.mData);
+  readback->Unmap();
+
+  RefPtr<TextureSource> texSource =
+    new GLTextureSource(this, tex, LOCAL_GL_TEXTURE_2D, readRect.Size(),
+                        gfx::SurfaceFormat::B8G8R8A8);
+  EffectChain effects;
+  effects.mPrimaryEffect = CreateTexturedEffect(
+    gfx::SurfaceFormat::B8G8R8A8, texSource, gfx::SamplingFilter::LINEAR, true);
+  gfx::IntRect clippedCopy = copyRect.Intersect(aClipRect);
+  if (aOpacity >= 1.0f) {
+    ClearRect(gfx::Rect(clippedCopy));
+  }
+  DrawQuad(gfx::Rect(readRect), clippedCopy, effects, aOpacity,
+           gfx::Matrix4x4(), gfx::Rect(readRect));
+
+  mGLContext->fDeleteTextures(1, &tex);
+}
+
 } // namespace layers
 } // namespace mozilla

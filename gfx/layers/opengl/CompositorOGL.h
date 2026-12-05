@@ -204,6 +204,13 @@ public:
                         const gfx::Matrix4x4& aTransform,
                         const gfx::Rect& aVisibleRect) override;
 
+  virtual void ApplyBackdropFilters(
+    const gfx::Rect& aRect,
+    const gfx::IntRect& aClipRect,
+    const gfx::Matrix4x4& aTransform,
+    const nsTArray<BackdropFilterOp>& aFilters,
+    gfx::Float aOpacity) override;
+
   virtual void DrawTriangle(const gfx::TexturedTriangle& aTriangle,
                             const gfx::IntRect& aClipRect,
                             const EffectChain& aEffectChain,
