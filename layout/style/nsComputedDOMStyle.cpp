@@ -144,7 +144,7 @@ struct nsComputedStyleMap
   uint32_t Length()
   {
     Update();
-    return mExposedPropertyCount;
+    return mExposedPropertyCount + mExposedLogicalCount;
   }
 
   /**
@@ -155,7 +155,11 @@ struct nsComputedStyleMap
   nsCSSPropertyID PropertyAt(uint32_t aIndex)
   {
     Update();
-    return kEntries[EntryIndex(aIndex)].mProperty;
+    if (aIndex < mExposedPropertyCount) {
+      return kEntries[EntryIndex(aIndex)].mProperty;
+    }
+    MOZ_ASSERT(aIndex - mExposedPropertyCount < mExposedLogicalCount);
+    return mLogicalProps[aIndex - mExposedPropertyCount];
   }
 
   /**
@@ -179,7 +183,11 @@ struct nsComputedStyleMap
    * Records that mIndexMap needs updating, due to prefs changing that could
    * affect the set of properties exposed on an nsComputedDOMStyle.
    */
-  void MarkDirty() { mExposedPropertyCount = 0; }
+  void MarkDirty()
+  {
+    mExposedPropertyCount = 0;
+    mExposedLogicalCount = 0;
+  }
 
   // The member variables are public so that we can use an initializer in
   // nsComputedDOMStyle::GetComputedStyleMap.  Use the member functions
@@ -203,6 +211,16 @@ struct nsComputedStyleMap
    */
   uint32_t mIndexMap[eComputedStyleProperty_COUNT];
 
+  /**
+   * The number of logical longhand properties exposed on nsComputedDOMStyle.
+   */
+  uint32_t mExposedLogicalCount;
+
+  /**
+   * Logical longhand properties exposed on nsComputedDOMStyle after kEntries.
+   */
+  nsCSSPropertyID mLogicalProps[eCSSProperty_COUNT_no_shorthands];
+
 private:
   /**
    * Returns whether mExposedPropertyCount and mIndexMap are out of date.
@@ -225,6 +243,8 @@ private:
   }
 };
 
+static bool sComputedStyleLogicalPropertiesEnabled = true;
+
 void
 nsComputedStyleMap::Update()
 {
@@ -239,6 +259,22 @@ nsComputedStyleMap::Update()
     }
   }
   mExposedPropertyCount = index;
+
+  uint32_t logicalIndex = 0;
+  if (sComputedStyleLogicalPropertiesEnabled) {
+    for (uint32_t p = 0; p < eCSSProperty_COUNT_no_shorthands; p++) {
+      nsCSSPropertyID prop = static_cast<nsCSSPropertyID>(p);
+      if (nsCSSProps::PropHasFlags(prop, CSS_PROPERTY_LOGICAL) &&
+          nsCSSProps::IsEnabled(prop, CSSEnabledState::eForAllContent)) {
+        const nsCSSPropertyID* group = nsCSSProps::LogicalGroup(prop);
+        if (group && group[0] != eCSSProperty_UNKNOWN &&
+            FindEntryForProperty(group[0])) {
+          mLogicalProps[logicalIndex++] = prop;
+        }
+      }
+    }
+  }
+  mExposedLogicalCount = logicalIndex;
 }
 
 nsComputedDOMStyle::nsComputedDOMStyle(dom::Element* aElement,
@@ -412,6 +448,60 @@ nsComputedDOMStyle::GetPropertyValue(const nsAString& aPropertyName,
   }
 
   return NS_OK;
+}
+
+static nsCSSPropertyID
+ResolveLogicalProperty(nsCSSPropertyID aProperty,
+                       nsStyleContext* aStyleContext)
+{
+  bool isAxisProperty =
+    nsCSSProps::PropHasFlags(aProperty, CSS_PROPERTY_LOGICAL_AXIS);
+  bool isCornerProperty =
+    nsCSSProps::PropHasFlags(aProperty, CSS_PROPERTY_LOGICAL_CORNER);
+  bool isBlock =
+    nsCSSProps::PropHasFlags(aProperty, CSS_PROPERTY_LOGICAL_BLOCK_AXIS);
+
+  int index = 0;
+  if (isAxisProperty) {
+    LogicalAxis logicalAxis = isBlock ? eLogicalAxisBlock : eLogicalAxisInline;
+    uint8_t wm = aStyleContext->StyleVisibility()->mWritingMode;
+    index = WritingMode::PhysicalAxisForLogicalAxis(wm, logicalAxis);
+  } else if (isCornerProperty) {
+    bool isInlineEnd =
+      nsCSSProps::PropHasFlags(aProperty, CSS_PROPERTY_LOGICAL_END_EDGE);
+    LogicalEdge blockEdge = isBlock ? eLogicalEdgeEnd : eLogicalEdgeStart;
+    LogicalEdge inlineEdge = isInlineEnd ? eLogicalEdgeEnd : eLogicalEdgeStart;
+    uint8_t wmBits = aStyleContext->StyleVisibility()->mWritingMode;
+    mozilla::Side blockSide =
+      WritingMode::PhysicalSideForBlockAxis(wmBits, blockEdge);
+    WritingMode wm(aStyleContext);
+    mozilla::Side inlineSide = wm.PhysicalSideForInlineAxis(inlineEdge);
+    if (blockSide == eSideTop) {
+      index = inlineSide == eSideLeft ? 0 : 1;
+    } else if (blockSide == eSideBottom) {
+      index = inlineSide == eSideLeft ? 3 : 2;
+    } else if (blockSide == eSideLeft) {
+      index = inlineSide == eSideTop ? 0 : 3;
+    } else {
+      index = inlineSide == eSideTop ? 1 : 2;
+    }
+  } else {
+    bool isEnd =
+      nsCSSProps::PropHasFlags(aProperty, CSS_PROPERTY_LOGICAL_END_EDGE);
+    LogicalEdge edge = isEnd ? eLogicalEdgeEnd : eLogicalEdgeStart;
+    mozilla::Side side;
+    if (isBlock) {
+      uint8_t wm = aStyleContext->StyleVisibility()->mWritingMode;
+      side = WritingMode::PhysicalSideForBlockAxis(wm, edge);
+    } else {
+      WritingMode wm(aStyleContext);
+      side = wm.PhysicalSideForInlineAxis(edge);
+    }
+    index = side;
+  }
+
+  const nsCSSPropertyID* props = nsCSSProps::LogicalGroup(aProperty);
+  return props[index];
 }
 
 NS_IMETHODIMP
@@ -865,11 +955,11 @@ nsComputedDOMStyle::GetPropertyCSSValue(const nsAString& aPropertyName, ErrorRes
     nsCSSProps::LookupProperty(aPropertyName, CSSEnabledState::eForAllContent);
 
   bool needsLayoutFlush;
-  nsComputedStyleMap::Entry::ComputeMethod getter;
+  bool isLogical = false;
+  nsComputedStyleMap::Entry::ComputeMethod getter = nullptr;
 
   if (prop == eCSSPropertyExtra_variable) {
     needsLayoutFlush = false;
-    getter = nullptr;
   } else {
     // We don't (for now, anyway, though it may make sense to change it
     // for all aliases, including those in nsCSSPropAliasList) want
@@ -884,8 +974,18 @@ nsComputedDOMStyle::GetPropertyCSSValue(const nsAString& aPropertyName, ErrorRes
       prop = subprops[0];
     }
 
+    nsCSSPropertyID lookupProp = prop;
+    if (sComputedStyleLogicalPropertiesEnabled &&
+        prop != eCSSProperty_UNKNOWN &&
+        !nsCSSProps::IsShorthand(prop) &&
+        nsCSSProps::PropHasFlags(prop, CSS_PROPERTY_LOGICAL)) {
+      isLogical = true;
+      const nsCSSPropertyID* group = nsCSSProps::LogicalGroup(prop);
+      lookupProp = group[0];
+    }
+
     const nsComputedStyleMap::Entry* propEntry =
-      GetComputedStyleMap()->FindEntryForProperty(prop);
+      GetComputedStyleMap()->FindEntryForProperty(lookupProp);
 
     if (!propEntry) {
 #ifdef DEBUG_ComputedDOMStyle
@@ -910,8 +1010,20 @@ nsComputedDOMStyle::GetPropertyCSSValue(const nsAString& aPropertyName, ErrorRes
   if (prop == eCSSPropertyExtra_variable) {
     val = DoGetCustomProperty(aPropertyName);
   } else {
-    // Call our pointer-to-member-function.
-    val = (this->*getter)();
+    if (isLogical) {
+      nsCSSPropertyID physProp = ResolveLogicalProperty(prop, mStyleContext);
+      const nsComputedStyleMap::Entry* physEntry =
+        GetComputedStyleMap()->FindEntryForProperty(physProp);
+      if (physEntry) {
+        getter = physEntry->mGetter;
+      } else {
+        getter = nullptr;
+      }
+    }
+    if (getter) {
+      // Call our pointer-to-member-function.
+      val = (this->*getter)();
+    }
   }
 
   ClearCurrentStyleSources();
@@ -7101,6 +7213,12 @@ nsComputedDOMStyle::RegisterPrefChangeCallbacks()
   // easy to grab specific property data from nsCSSPropList.h based on the
   // entries iterated in nsComputedDOMStylePropertyList.h.
   nsComputedStyleMap* data = GetComputedStyleMap();
+  Preferences::AddBoolVarCache(&sComputedStyleLogicalPropertiesEnabled,
+                               "layout.css.computed-style.logical-properties",
+                               true);
+  Preferences::RegisterCallback(MarkComputedStyleMapDirty,
+                                "layout.css.computed-style.logical-properties",
+                                data);
 #define REGISTER_CALLBACK(pref_)                                             \
   if (pref_[0]) {                                                            \
     Preferences::RegisterCallback(MarkComputedStyleMapDirty, pref_, data);   \
@@ -7119,6 +7237,9 @@ nsComputedDOMStyle::RegisterPrefChangeCallbacks()
 nsComputedDOMStyle::UnregisterPrefChangeCallbacks()
 {
   nsComputedStyleMap* data = GetComputedStyleMap();
+  Preferences::UnregisterCallback(MarkComputedStyleMapDirty,
+                                  "layout.css.computed-style.logical-properties",
+                                  data);
 #define UNREGISTER_CALLBACK(pref_)                                             \
   if (pref_[0]) {                                                              \
     Preferences::UnregisterCallback(MarkComputedStyleMapDirty, pref_, data);   \
