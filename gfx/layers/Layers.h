@@ -74,6 +74,7 @@ class OverfillCallback;
 namespace layers {
 
 class Animation;
+class BackdropFilterOp;
 class AnimationData;
 class AsyncCanvasRenderer;
 class AsyncPanZoomController;
@@ -942,6 +943,10 @@ public:
   {
     return mForceIsolatedGroup;
   }
+
+  void SetBackdropFilters(const nsTArray<BackdropFilterOp>& aFilters);
+  const nsTArray<BackdropFilterOp>& GetBackdropFilters() const;
+  bool HasBackdropFilters() const;
 
   /**
    * CONSTRUCTION PHASE ONLY
@@ -1820,6 +1825,7 @@ protected:
   float mOpacity;
   gfx::CompositionOp mMixBlendMode;
   bool mForceIsolatedGroup;
+  nsTArray<BackdropFilterOp> mBackdropFilters;
   Maybe<ParentLayerIntRect> mClipRect;
   Maybe<LayerClip> mScrolledClip;
   gfx::IntRect mTileSourceRect;

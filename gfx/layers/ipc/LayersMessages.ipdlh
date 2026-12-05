@@ -205,6 +205,14 @@ struct Animation {
 };
 
 // Change a layer's attributes
+struct BackdropFilterOp {
+  uint8_t type;
+  float param;
+  float offsetX;
+  float offsetY;
+  uint32_t color;
+};
+
 struct CommonLayerAttributes {
   IntRect layerBounds;
   LayerIntRegion visibleRegion;
@@ -232,6 +240,7 @@ struct CommonLayerAttributes {
   bool isScrollbarContainer;
   int8_t mixBlendMode;
   bool forceIsolatedGroup;
+  BackdropFilterOp[] backdropFilters;
   nullable PLayer maskLayer;
   PLayer[] ancestorMaskLayers;
   // Animated colors will only honored for ColorLayers.
