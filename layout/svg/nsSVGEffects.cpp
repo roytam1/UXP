@@ -489,6 +489,25 @@ GetOrCreateFilterProperty(nsIFrame* aFrame)
   return prop;
 }
 
+static nsSVGFilterProperty*
+GetOrCreateBackdropFilterProperty(nsIFrame* aFrame)
+{
+  const nsStyleEffects* effects = aFrame->StyleEffects();
+  if (!effects->HasBackdropFilters()) {
+    return nullptr;
+  }
+
+  nsSVGFilterProperty* prop =
+    aFrame->GetProperty(nsSVGEffects::BackdropFilterProperty());
+  if (prop) {
+    return prop;
+  }
+  prop = new nsSVGFilterProperty(effects->mBackdropFilters, aFrame);
+  NS_ADDREF(prop);
+  aFrame->SetProperty(nsSVGEffects::BackdropFilterProperty(), prop);
+  return prop;
+}
+
 static nsSVGMaskProperty*
 GetOrCreateMaskProperty(nsIFrame* aFrame)
 {
@@ -687,6 +706,7 @@ nsSVGEffects::UpdateEffects(nsIFrame* aFrame)
                "aFrame's content should be an element");
 
   aFrame->DeleteProperty(FilterProperty());
+  aFrame->DeleteProperty(BackdropFilterProperty());
   aFrame->DeleteProperty(MaskProperty());
   aFrame->DeleteProperty(ClipPathProperty());
   aFrame->DeleteProperty(MarkerBeginProperty());
@@ -699,6 +719,7 @@ nsSVGEffects::UpdateEffects(nsIFrame* aFrame)
   // Ensure that the filter is repainted correctly
   // We can't do that in DoUpdate as the referenced frame may not be valid
   GetOrCreateFilterProperty(aFrame);
+  GetOrCreateBackdropFilterProperty(aFrame);
 
   if (aFrame->GetType() == nsGkAtoms::svgGeometryFrame &&
       static_cast<SVGGeometryElement*>(aFrame->GetContent())->IsMarkable()) {
@@ -722,6 +743,18 @@ nsSVGEffects::GetFilterProperty(nsIFrame* aFrame)
     return nullptr;
 
   return aFrame->GetProperty(FilterProperty());
+}
+
+nsSVGFilterProperty*
+nsSVGEffects::GetBackdropFilterProperty(nsIFrame* aFrame)
+{
+  NS_ASSERTION(!aFrame->GetPrevContinuation(), "aFrame should be first continuation");
+
+  if (!aFrame->StyleEffects()->HasBackdropFilters()) {
+    return nullptr;
+  }
+
+  return GetOrCreateBackdropFilterProperty(aFrame);
 }
 
 void
