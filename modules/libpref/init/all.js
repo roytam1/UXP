@@ -2719,6 +2719,9 @@ pref("layout.css.container-queries.enabled", true);
 // Is support for basic CSS nesting lowering enabled?
 pref("layout.css.nesting.enabled", true);
 
+// Should getComputedStyle return serialized values for shorthand properties?
+pref("layout.css.computed-style.shorthands", true);
+
 // Should getComputedStyle resolve and enumerate logical longhand properties?
 pref("layout.css.computed-style.logical-properties", true);
 

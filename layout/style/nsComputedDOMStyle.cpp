@@ -9,6 +9,8 @@
 
 #include "mozilla/ArrayUtils.h"
 #include "mozilla/Preferences.h"
+#include "mozilla/css/Declaration.h"
+#include "nsCSSParser.h"
 
 #include "nsError.h"
 #include "nsDOMString.h"
@@ -243,6 +245,7 @@ private:
   }
 };
 
+static bool sComputedStyleShorthandsEnabled = true;
 static bool sComputedStyleLogicalPropertiesEnabled = true;
 
 void
@@ -447,6 +450,23 @@ nsComputedDOMStyle::GetPropertyValue(const nsAString& aPropertyName,
     return error.StealNSResult();
   }
 
+  if (sComputedStyleShorthandsEnabled) {
+    nsCSSPropertyID prop =
+      nsCSSProps::LookupProperty(aPropertyName, CSSEnabledState::eForAllContent);
+    if (prop != eCSSProperty_UNKNOWN &&
+        nsCSSProps::PropHasFlags(prop, CSS_PROPERTY_IS_ALIAS)) {
+      const nsCSSPropertyID* subprops = nsCSSProps::SubpropertyEntryFor(prop);
+      MOZ_ASSERT(subprops[1] == eCSSProperty_UNKNOWN,
+                 "must have list of length 1");
+      prop = subprops[0];
+    }
+    if (prop != eCSSProperty_UNKNOWN &&
+        prop != eCSSProperty_all &&
+        nsCSSProps::IsShorthand(prop)) {
+      GetShorthandPropertyValue(prop, aReturn);
+    }
+  }
+
   return NS_OK;
 }
 
@@ -502,6 +522,92 @@ ResolveLogicalProperty(nsCSSPropertyID aProperty,
 
   const nsCSSPropertyID* props = nsCSSProps::LogicalGroup(aProperty);
   return props[index];
+}
+
+void
+nsComputedDOMStyle::GetShorthandPropertyValue(nsCSSPropertyID aProp,
+                                              nsAString& aReturn)
+{
+  nsComputedStyleMap* map = GetComputedStyleMap();
+  bool needsLayoutFlush = false;
+
+  CSSPROPS_FOR_SHORTHAND_SUBPROPERTIES(p, aProp,
+                                       CSSEnabledState::eForAllContent) {
+    if (*p == eCSSProperty__x_system_font) {
+      continue;
+    }
+    nsCSSPropertyID lookupProp = *p;
+    if (nsCSSProps::PropHasFlags(lookupProp, CSS_PROPERTY_LOGICAL)) {
+      const nsCSSPropertyID* group = nsCSSProps::LogicalGroup(lookupProp);
+      lookupProp = group[0];
+    }
+    const nsComputedStyleMap::Entry* propEntry =
+      map->FindEntryForProperty(lookupProp);
+    if (!propEntry) {
+      return;
+    }
+    if (propEntry->IsLayoutFlushNeeded()) {
+      needsLayoutFlush = true;
+    }
+  }
+
+  UpdateCurrentStyleSources(needsLayoutFlush);
+  if (!mStyleContext) {
+    return;
+  }
+
+  RefPtr<mozilla::css::Declaration> decl = new mozilla::css::Declaration();
+  decl->InitializeEmpty();
+
+  nsCSSParser parser(nullptr);
+  nsIDocument* doc = mElement ? mElement->OwnerDoc() : nullptr;
+  nsIURI* sheetURI = doc ? doc->GetDocumentURI() : nullptr;
+  nsIURI* baseURI = doc ? doc->GetDocBaseURI() : nullptr;
+  nsIPrincipal* principal = doc ? doc->NodePrincipal() : nullptr;
+
+  bool ok = true;
+  CSSPROPS_FOR_SHORTHAND_SUBPROPERTIES(p, aProp,
+                                       CSSEnabledState::eForAllContent) {
+    if (*p == eCSSProperty__x_system_font) {
+      continue;
+    }
+    nsCSSPropertyID lookupProp = *p;
+    if (nsCSSProps::PropHasFlags(lookupProp, CSS_PROPERTY_LOGICAL)) {
+      lookupProp = ResolveLogicalProperty(lookupProp, mStyleContext);
+    }
+    const nsComputedStyleMap::Entry* propEntry =
+      map->FindEntryForProperty(lookupProp);
+    if (!propEntry) {
+      ok = false;
+      break;
+    }
+    RefPtr<CSSValue> val = (this->*(propEntry->mGetter))();
+    if (!val) {
+      ok = false;
+      break;
+    }
+    ErrorResult error;
+    nsString subpropValue;
+    val->GetCssText(subpropValue, error);
+    if (error.Failed()) {
+      error.SuppressException();
+      ok = false;
+      break;
+    }
+    bool changed = false;
+    parser.ParseProperty(*p, subpropValue, sheetURI, baseURI, principal,
+                         decl, &changed, false);
+    if (!decl->HasProperty(*p)) {
+      ok = false;
+      break;
+    }
+  }
+
+  if (ok) {
+    decl->GetPropertyValueByID(aProp, aReturn);
+  }
+
+  ClearCurrentStyleSources();
 }
 
 NS_IMETHODIMP
@@ -7213,6 +7319,9 @@ nsComputedDOMStyle::RegisterPrefChangeCallbacks()
   // easy to grab specific property data from nsCSSPropList.h based on the
   // entries iterated in nsComputedDOMStylePropertyList.h.
   nsComputedStyleMap* data = GetComputedStyleMap();
+  Preferences::AddBoolVarCache(&sComputedStyleShorthandsEnabled,
+                               "layout.css.computed-style.shorthands",
+                               true);
   Preferences::AddBoolVarCache(&sComputedStyleLogicalPropertiesEnabled,
                                "layout.css.computed-style.logical-properties",
                                true);
