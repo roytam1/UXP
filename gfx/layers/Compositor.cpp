@@ -603,18 +603,87 @@ Compositor::ApplyBackdropFiltersToDrawTarget(
   gfx::SourceSurface* aBackdropSnapshot,
   const gfx::IntRect& aCopyRect,
   const nsTArray<BackdropFilterOp>& aFilters,
-  gfx::Float aOpacity)
+  gfx::Float aOpacity,
+  gfx::SourceSurface* aMaskSurface,
+  const gfx::Matrix& aMaskTransform)
 {
   if (!aDestDT || !aBackdropSnapshot || aCopyRect.IsEmpty() || aFilters.IsEmpty()) {
     return;
   }
 
+  float maxBlur = 0.0f;
+  int32_t blurPad = 0;
+  for (uint32_t i = 0; i < aFilters.Length(); ++i) {
+    if (aFilters[i].type() == NS_STYLE_FILTER_BLUR ||
+        aFilters[i].type() == NS_STYLE_FILTER_DROP_SHADOW) {
+      float sigma = std::max(0.0f, aFilters[i].param());
+      if (sigma > maxBlur) {
+        maxBlur = sigma;
+      }
+      blurPad += static_cast<int32_t>(std::ceil(sigma * 3.0f));
+    }
+  }
+
+  float scale = 1.0f;
+  if (maxBlur >= 12.0f) {
+    scale = 0.25f;
+  } else if (maxBlur >= 4.0f) {
+    scale = 0.5f;
+  }
+
+  gfx::IntSize snapSize = aBackdropSnapshot->GetSize();
+  gfx::IntRect readRect = aCopyRect.Intersect(gfx::IntRect(0, 0, snapSize.width, snapSize.height));
+  if (readRect.IsEmpty()) {
+    return;
+  }
+
+  int32_t scaledPad = static_cast<int32_t>(std::ceil(blurPad * scale));
+  int32_t scaledW = std::max(1, static_cast<int32_t>(std::ceil(readRect.width * scale)));
+  int32_t scaledH = std::max(1, static_cast<int32_t>(std::ceil(readRect.height * scale)));
+
+  RefPtr<gfx::DrawTarget> cropDT =
+    aDestDT->CreateSimilarDrawTarget(gfx::IntSize(scaledW, scaledH),
+                                     gfx::SurfaceFormat::B8G8R8A8);
+  if (!cropDT) {
+    return;
+  }
+  cropDT->DrawSurface(
+    aBackdropSnapshot,
+    gfx::Rect(0, 0, scaledW, scaledH),
+    gfx::Rect(readRect),
+    gfx::DrawSurfaceOptions(gfx::SamplingFilter::LINEAR),
+    gfx::DrawOptions(1.0f, gfx::CompositionOp::OP_SOURCE));
+  RefPtr<gfx::SourceSurface> cropSnap = cropDT->Snapshot();
+  if (!cropSnap) {
+    return;
+  }
+
+  gfx::IntSize workSize(scaledW + scaledPad * 2, scaledH + scaledPad * 2);
+  RefPtr<gfx::DrawTarget> workDT =
+    aDestDT->CreateSimilarDrawTarget(workSize, gfx::SurfaceFormat::B8G8R8A8);
+  if (!workDT) {
+    return;
+  }
+
+  gfx::SurfacePattern clampPat(
+    cropSnap, gfx::ExtendMode::CLAMP,
+    gfx::Matrix::Translation(float(scaledPad), float(scaledPad)));
+  workDT->FillRect(
+    gfx::Rect(0, 0, workSize.width, workSize.height),
+    clampPat,
+    gfx::DrawOptions(1.0f, gfx::CompositionOp::OP_SOURCE));
+
+  RefPtr<gfx::SourceSurface> workSnap = workDT->Snapshot();
+  if (!workSnap) {
+    return;
+  }
+
   RefPtr<gfx::FilterNode> current =
-    aDestDT->CreateFilter(gfx::FilterType::TRANSFORM);
+    workDT->CreateFilter(gfx::FilterType::TRANSFORM);
   if (!current) {
     return;
   }
-  current->SetInput(gfx::IN_TRANSFORM_IN, aBackdropSnapshot);
+  current->SetInput(gfx::IN_TRANSFORM_IN, workSnap);
   current->SetAttribute(gfx::ATT_TRANSFORM_MATRIX, gfx::Matrix());
 
   for (uint32_t i = 0; i < aFilters.Length(); ++i) {
@@ -624,9 +693,10 @@ Compositor::ApplyBackdropFiltersToDrawTarget(
     switch (op.type()) {
       case NS_STYLE_FILTER_BLUR: {
         if (op.param() > 0.0f) {
-          next = aDestDT->CreateFilter(gfx::FilterType::GAUSSIAN_BLUR);
+          next = workDT->CreateFilter(gfx::FilterType::GAUSSIAN_BLUR);
           if (next) {
-            next->SetAttribute(gfx::ATT_GAUSSIAN_BLUR_STD_DEVIATION, op.param());
+            next->SetAttribute(gfx::ATT_GAUSSIAN_BLUR_STD_DEVIATION,
+                               op.param() * scale);
             next->SetInput(gfx::IN_GAUSSIAN_BLUR_IN, current);
           }
         }
@@ -643,7 +713,7 @@ Compositor::ApplyBackdropFiltersToDrawTarget(
         gfx::Matrix5x4 m;
         if (gfx::FilterSupport::ComputeColorMatrixForCSSFilter(
               op.type(), op.param(), m)) {
-          next = aDestDT->CreateFilter(gfx::FilterType::COLOR_MATRIX);
+          next = workDT->CreateFilter(gfx::FilterType::COLOR_MATRIX);
           if (next) {
             next->SetAttribute(gfx::ATT_COLOR_MATRIX_MATRIX, m);
             next->SetInput(gfx::IN_COLOR_MATRIX_IN, current);
@@ -653,17 +723,18 @@ Compositor::ApplyBackdropFiltersToDrawTarget(
       }
       case NS_STYLE_FILTER_DROP_SHADOW: {
         RefPtr<gfx::FilterNode> blur =
-          aDestDT->CreateFilter(gfx::FilterType::GAUSSIAN_BLUR);
+          workDT->CreateFilter(gfx::FilterType::GAUSSIAN_BLUR);
         RefPtr<gfx::FilterNode> offset =
-          aDestDT->CreateFilter(gfx::FilterType::TRANSFORM);
+          workDT->CreateFilter(gfx::FilterType::TRANSFORM);
         RefPtr<gfx::FilterNode> composite =
-          aDestDT->CreateFilter(gfx::FilterType::COMPOSITE);
+          workDT->CreateFilter(gfx::FilterType::COMPOSITE);
         if (blur && offset && composite) {
           blur->SetAttribute(gfx::ATT_GAUSSIAN_BLUR_STD_DEVIATION,
-                             std::max(0.0f, op.param()));
+                             std::max(0.0f, op.param()) * scale);
           blur->SetInput(gfx::IN_GAUSSIAN_BLUR_IN, current);
           offset->SetAttribute(gfx::ATT_TRANSFORM_MATRIX,
-                               gfx::Matrix::Translation(op.offsetX(), op.offsetY()));
+                               gfx::Matrix::Translation(op.offsetX() * scale,
+                                                        op.offsetY() * scale));
           offset->SetInput(gfx::IN_TRANSFORM_IN, blur);
           composite->SetAttribute(gfx::ATT_COMPOSITE_OPERATOR,
                                   (uint32_t)gfx::COMPOSITE_OPERATOR_OVER);
@@ -682,14 +753,52 @@ Compositor::ApplyBackdropFiltersToDrawTarget(
     }
   }
 
+  gfx::Rect localCopy(
+    static_cast<float>(scaledPad),
+    static_cast<float>(scaledPad),
+    static_cast<float>(scaledW),
+    static_cast<float>(scaledH));
+  gfx::IntSize outSize(scaledW, scaledH);
+  RefPtr<gfx::DrawTarget> outDT =
+    aDestDT->CreateSimilarDrawTarget(outSize, gfx::SurfaceFormat::B8G8R8A8);
+  if (!outDT) {
+    return;
+  }
+
+  outDT->DrawFilter(current, localCopy, gfx::Point(0, 0),
+                    gfx::DrawOptions(1.0f, gfx::CompositionOp::OP_SOURCE));
+
+  RefPtr<gfx::SourceSurface> filteredSnap = outDT->Snapshot();
+  if (!filteredSnap) {
+    return;
+  }
+
+  gfx::Matrix prevTransform = aDestDT->GetTransform();
+  aDestDT->SetTransform(gfx::Matrix());
   aDestDT->PushClipRect(gfx::Rect(aCopyRect));
-  gfx::CompositionOp op = (aOpacity >= 1.0f)
-    ? gfx::CompositionOp::OP_SOURCE
-    : gfx::CompositionOp::OP_OVER;
-  aDestDT->DrawFilter(current, gfx::Rect(aCopyRect),
-                      gfx::Point(aCopyRect.x, aCopyRect.y),
-                      gfx::DrawOptions(aOpacity, op));
+  if (aMaskSurface) {
+    gfx::SurfacePattern srcPat(
+      filteredSnap, gfx::ExtendMode::CLAMP,
+      gfx::Matrix::Scaling(float(aCopyRect.width) / float(outSize.width),
+                           float(aCopyRect.height) / float(outSize.height)) *
+      gfx::Matrix::Translation(float(aCopyRect.x), float(aCopyRect.y)),
+      gfx::SamplingFilter::LINEAR);
+    gfx::SurfacePattern maskPat(aMaskSurface, gfx::ExtendMode::CLAMP, aMaskTransform);
+    aDestDT->Mask(srcPat, maskPat,
+                  gfx::DrawOptions(aOpacity, gfx::CompositionOp::OP_OVER));
+  } else {
+    gfx::CompositionOp op = (aOpacity >= 1.0f)
+      ? gfx::CompositionOp::OP_SOURCE
+      : gfx::CompositionOp::OP_OVER;
+    aDestDT->DrawSurface(
+      filteredSnap,
+      gfx::Rect(aCopyRect),
+      gfx::Rect(0, 0, outSize.width, outSize.height),
+      gfx::DrawSurfaceOptions(gfx::SamplingFilter::LINEAR),
+      gfx::DrawOptions(aOpacity, op));
+  }
   aDestDT->PopClip();
+  aDestDT->SetTransform(prevTransform);
 }
 
 } // namespace layers
