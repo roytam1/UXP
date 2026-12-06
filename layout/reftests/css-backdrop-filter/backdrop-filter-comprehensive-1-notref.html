@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<style>
+  body {
+    margin: 20px;
+    font-family: sans-serif;
+  }
+  .stage {
+    position: relative;
+    width: 640px;
+    height: 520px;
+    background: repeating-linear-gradient(
+      45deg,
+      #f59e0b,
+      #f59e0b 24px,
+      #2563eb 24px,
+      #2563eb 48px
+    );
+  }
+  .box {
+    position: absolute;
+    width: 130px;
+    height: 130px;
+    border: 2px solid rgba(255, 255, 255, 0.8);
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    font-weight: bold;
+    font-size: 13px;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+  }
+  .b1 { top: 20px;  left: 20px;  border-radius: 24px; }
+  .b2 { top: 20px;  left: 175px; border-radius: 16px; }
+  .b3 { top: 20px;  left: 330px; border-radius: 16px; }
+  .b4 { top: 20px;  left: 485px; border-radius: 16px; }
+  .b5 { top: 190px; left: 20px;  border-radius: 16px; }
+  .b6 { top: 190px; left: 175px; border-radius: 16px; }
+  .b7 { top: 190px; left: 330px; border-radius: 24px; background: rgba(255, 255, 255, 0.15); }
+  .b8 { top: 190px; left: 485px; border-radius: 24px; opacity: 0.7; }
+  .b9 { top: 360px; left: 20px;  border-radius: 16px; }
+  .b10 { top: 360px; left: 175px; border-radius: 16px; }
+  .svg-wrap { position: absolute; top: 360px; left: 330px; width: 130px; height: 130px; }
+</style>
+<div class="stage">
+  <div class="box b1">blur + radius</div>
+  <div class="box b2">invert</div>
+  <div class="box b3">grayscale</div>
+  <div class="box b4">sepia</div>
+  <div class="box b5">hue-rotate</div>
+  <div class="box b6">bright/contrast</div>
+  <div class="box b7">chained</div>
+  <div class="box b8">opacity 0.7</div>
+  <div class="box b9">opacity()</div>
+  <div class="box b10">drop-shadow()</div>
+  <svg class="svg-wrap" viewBox="0 0 130 130">
+    <rect x="2" y="2" width="126" height="126" rx="16" ry="16"
+          fill="rgba(255,255,255,0.1)" stroke="rgba(255,255,255,0.8)" stroke-width="2"/>
+    <text x="65" y="70" text-anchor="middle" fill="#fff" font-size="13" font-weight="bold">url(#svgBlur)</text>
+  </svg>
+</div>

@@ -62,6 +62,7 @@ include ../../dom/canvas/test/reftest/reftest.list
 include css-animations/reftest.list
 
 # blending/
+include css-backdrop-filter/reftest.list
 include css-blending/reftest.list
 
 # Tests for the css-break spec
