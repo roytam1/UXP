@@ -659,6 +659,25 @@ CompositorOGL::BeginFrame(const nsIntRegion& aInvalidRegion,
     MakeCurrent();
   }
 
+  // On X11 (EGL/GLX), the native surface dimensions can lag behind the X11
+  // window size until SwapBuffers. Query the actual surface size so our
+  // bottom-left-origin glViewport stays anchored to the top of the window.
+  gfx::IntSize surfaceSize;
+  if (!mUseExternalSurfaceSize &&
+      mGLContext->GetSurfaceSize(&surfaceSize) &&
+      !surfaceSize.IsEmpty())
+  {
+    width = surfaceSize.width;
+    height = surfaceSize.height;
+    mWidgetSize.width = width;
+    mWidgetSize.height = height;
+    rect.width = width;
+    rect.height = height;
+    if (aRenderBoundsOut) {
+      *aRenderBoundsOut = rect;
+    }
+  }
+
   mPixelsPerFrame = width * height;
   mPixelsFilled = 0;
 

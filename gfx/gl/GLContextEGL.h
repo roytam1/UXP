@@ -88,6 +88,8 @@ public:
 
     virtual bool SwapBuffers() override;
 
+    virtual bool GetSurfaceSize(gfx::IntSize* aOutSize) const override;
+
     virtual void GetWSIInfo(nsCString* const out) const override;
 
     // hold a reference to the given surface

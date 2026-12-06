@@ -3281,6 +3281,8 @@ public:
      */
     virtual bool SwapBuffers() { return false; }
 
+    virtual bool GetSurfaceSize(gfx::IntSize* aOutSize) const { return false; }
+
     /**
      * Defines a two-dimensional texture image for context target surface
      */
