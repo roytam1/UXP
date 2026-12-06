@@ -616,12 +616,6 @@ public:
    * A helper function to resolve filter URL.
    */
   static already_AddRefed<nsIURI>
-  GetFilterURI(nsIFrame* aFrame, uint32_t aIndex);
-
-  /**
-   * A helper function to resolve filter URL.
-   */
-  static already_AddRefed<nsIURI>
   GetFilterURI(nsIFrame* aFrame, const nsStyleFilter& aFilter);
 
   /**

@@ -301,7 +301,7 @@ nsSVGFilterChainObserver::nsSVGFilterChainObserver(const nsTArray<nsStyleFilter>
     // aFilteredFrame can be null if this filter belongs to a
     // CanvasRenderingContext2D.
     nsCOMPtr<nsIURI> filterURL = aFilteredFrame
-      ? nsSVGEffects::GetFilterURI(aFilteredFrame, i)
+      ? nsSVGEffects::GetFilterURI(aFilteredFrame, aFilters[i])
       : aFilters[i].GetURL()->ResolveLocalRef(aFilteredElement);
 
     RefPtr<nsSVGFilterReference> reference =
@@ -1004,19 +1004,10 @@ nsSVGEffects::GetClipPathURI(nsIFrame* aFrame)
 }
 
 already_AddRefed<nsIURI>
-nsSVGEffects::GetFilterURI(nsIFrame* aFrame, uint32_t aIndex)
-{
-  const nsStyleEffects* effects = aFrame->StyleEffects();
-  MOZ_ASSERT(effects->mFilters.Length() > aIndex);
-  MOZ_ASSERT(effects->mFilters[aIndex].GetType() == NS_STYLE_FILTER_URL);
-
-  return ResolveURLUsingLocalRef(aFrame, effects->mFilters[aIndex].GetURL());
-}
-
-already_AddRefed<nsIURI>
 nsSVGEffects::GetFilterURI(nsIFrame* aFrame, const nsStyleFilter& aFilter)
 {
-  MOZ_ASSERT(aFrame->StyleEffects()->mFilters.Length());
+  MOZ_ASSERT(aFrame->StyleEffects()->mFilters.Length() ||
+             aFrame->StyleEffects()->mBackdropFilters.Length());
   MOZ_ASSERT(aFilter.GetType() == NS_STYLE_FILTER_URL);
 
   return ResolveURLUsingLocalRef(aFrame, aFilter.GetURL());
