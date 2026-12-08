@@ -4950,6 +4950,7 @@ nsDisplayBackdropFilter::BuildLayer(nsDisplayListBuilder* aBuilder,
 {
   ContainerLayerParameters newContainerParameters = aContainerParameters;
   newContainerParameters.mDisableSubpixelAntialiasingInDescendants = true;
+  newContainerParameters.mLayerContentsVisibleRect = nullptr;
 
   RefPtr<Layer> container = aManager->GetLayerBuilder()->
     BuildContainerLayerFor(aBuilder, aManager, mFrame, this, &mList,
@@ -5023,6 +5024,14 @@ nsDisplayBackdropFilter::BuildLayer(nsDisplayListBuilder* aBuilder,
   }
 
   container->SetBackdropFilters(ops);
+  nsRect frameRect(ToReferenceFrame(), mFrame->GetSize());
+  gfx::Rect backdropBounds =
+    NSRectToRect(frameRect, appUnitsPerDevPixel);
+  backdropBounds.Scale(newContainerParameters.mXScale,
+                       newContainerParameters.mYScale);
+  backdropBounds.MoveBy(-newContainerParameters.mOffset.x,
+                        -newContainerParameters.mOffset.y);
+  container->SetBackdropFilterBounds(Some(backdropBounds));
   container->SetOpacity(mFrame->StyleEffects()->mOpacity);
   return container.forget();
 }

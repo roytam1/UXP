@@ -605,7 +605,8 @@ void
 ContainerLayerComposite::RenderLayer(const gfx::IntRect& aClipRect)
 {
   if (HasBackdropFilters()) {
-    gfx::Rect bounds(GetLocalVisibleRegion().ToUnknownRegion().GetBounds());
+    gfx::Rect bounds = GetBackdropFilterBounds().valueOr(
+      gfx::Rect(GetLocalVisibleRegion().ToUnknownRegion().GetBounds()));
     mCompositeManager->GetCompositor()->ApplyBackdropFilters(
       bounds, aClipRect, GetEffectiveTransformForBuffer(),
       GetBackdropFilters(), GetEffectiveOpacity(), GetMaskLayer());

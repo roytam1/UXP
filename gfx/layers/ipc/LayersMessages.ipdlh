@@ -241,6 +241,8 @@ struct CommonLayerAttributes {
   int8_t mixBlendMode;
   bool forceIsolatedGroup;
   BackdropFilterOp[] backdropFilters;
+  bool hasBackdropFilterBounds;
+  LayerRect backdropFilterBounds;
   nullable PLayer maskLayer;
   PLayer[] ancestorMaskLayers;
   // Animated colors will only honored for ColorLayers.
