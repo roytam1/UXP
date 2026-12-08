@@ -1,0 +1,28 @@
+Reset n_ts on decode frame init failure.
+
+diff --git a/src/src/decode.c b/src/src/decode.c
+index fb5d23cda8..d0f4bf9314 100644
+--- a/src/src/decode.c
++++ b/src/src/decode.c
+@@ -2775,17 +2775,20 @@ int dav1d_decode_frame_init(Dav1dFrameContext *const f) {
+                 dav1d_malloc(ALLOC_TILE, sizeof(*f->frame_thread.tile_start_off) * n_ts);
+             if (!f->frame_thread.tile_start_off) {
+                 f->n_ts = 0;
+                 goto error;
+             }
+         }
+         dav1d_free_aligned(f->ts);
+         f->ts = dav1d_alloc_aligned(ALLOC_TILE, sizeof(*f->ts) * n_ts, 32);
+-        if (!f->ts) goto error;
++        if (!f->ts) {
++            f->n_ts = 0;
++            goto error;
++        }
+         f->n_ts = n_ts;
+     }
+ 
+     const int a_sz = f->sb128w * f->frame_hdr->tiling.rows * (1 + (c->n_fc > 1 && c->n_tc > 1));
+     if (a_sz != f->a_sz) {
+         dav1d_free(f->a);
+         f->a = dav1d_malloc(ALLOC_TILE, sizeof(*f->a) * a_sz);
+         if (!f->a) {
