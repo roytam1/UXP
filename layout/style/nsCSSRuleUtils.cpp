@@ -5,6 +5,7 @@
 
 #include "nsCSSRuleUtils.h"
 
+#include "mozilla/dom/CustomElementRegistry.h"
 #include "mozilla/dom/Element.h"
 #include "mozilla/dom/HTMLSlotElement.h"
 #include "mozilla/dom/ShadowRoot.h"
@@ -643,7 +644,8 @@ nsCSSRuleUtils::CanMatchFeaturelessElement(nsCSSSelector* aSelector)
        pseudoClass;
        pseudoClass = pseudoClass->mNext) {
     if (pseudoClass->mType == CSSPseudoClassType::host ||
-        pseudoClass->mType == CSSPseudoClassType::hostContext) {
+        pseudoClass->mType == CSSPseudoClassType::hostContext ||
+        pseudoClass->mType == CSSPseudoClassType::defined) {
       return true;
     }
   }
@@ -959,6 +961,17 @@ nsCSSRuleUtils::SelectorMatches(Element* aElement,
         case CSSPseudoClassType::mozAnyPrivate: {
           if (!SelectorListMatches(
                 aElement, pseudoClass, aNodeMatchContext, aTreeMatchContext)) {
+            return false;
+          }
+        } break;
+
+        case CSSPseudoClassType::defined: {
+          // https://dom.spec.whatwg.org/#concept-element-defined
+          // Anything that is not a custom element is defined.  A custom
+          // element is only defined once it has been successfully upgraded;
+          // upgrade candidates and failed upgrades are not.
+          CustomElementData* data = aElement->GetCustomElementData();
+          if (data && data->mState != CustomElementData::State::eCustom) {
             return false;
           }
         } break;
