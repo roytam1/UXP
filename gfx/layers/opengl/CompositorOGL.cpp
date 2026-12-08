@@ -18,6 +18,7 @@
 #include "gfxRect.h"                    // for gfxRect
 #include "gfxUtils.h"                   // for gfxUtils, etc
 #include "mozilla/ArrayUtils.h"         // for ArrayLength
+#include "mozilla/LookAndFeel.h"        // for LookAndFeel
 #include "mozilla/Preferences.h"        // for Preferences
 #include "mozilla/gfx/BasePoint.h"      // for BasePoint
 #include "mozilla/gfx/Matrix.h"         // for Matrix4x4, Matrix
@@ -231,6 +232,19 @@ CompositorOGL::Initialize(nsCString* const out_failureReason)
   }
 
   MakeCurrent();
+
+#ifdef MOZ_WIDGET_GTK
+  if (mWidget && mWidget->RealWidget() &&
+      mWidget->RealWidget()->GetTransparencyMode() == eTransparencyOpaque) {
+    nscolor bg;
+    if (NS_SUCCEEDED(LookAndFeel::GetColor(LookAndFeel::eColorID_WidgetBackground, &bg))) {
+      gfx::Color clearColor = gfx::Color::FromABGR(bg);
+      clearColor.a = 1.0f;
+      SetDefaultClearColor(clearColor);
+      SetClearColorToDefault();
+    }
+  }
+#endif
 
   mHasBGRA =
     mGLContext->IsExtensionSupported(gl::GLContext::EXT_texture_format_BGRA8888) ||
