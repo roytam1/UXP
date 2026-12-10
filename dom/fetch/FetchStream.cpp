@@ -15,7 +15,7 @@
 #include "WorkerRunnable.h"
 #include "Workers.h"
 
-#include "mozilla/dom/DOMError.h"
+#include "mozilla/dom/DOMException.h"
 
 #define FETCH_STREAM_FLAG 0
 
@@ -423,6 +423,9 @@ FetchStream::ErrorPropagation(JSContext* aCx,
 {
   AssertIsOnOwningThread();
 
+  printf_stderr("FetchStream::ErrorPropagation status=0x%08x\n",
+                static_cast<uint32_t>(aError));
+
   // Nothing to do.
   if (mState == eClosed) {
     return;
@@ -436,8 +439,16 @@ FetchStream::ErrorPropagation(JSContext* aCx,
 
   nsCOMPtr<nsPIDOMWindowInner> window = do_QueryInterface(mGlobal);
 
-  // Let's use a generic error.
-  RefPtr<DOMError> error = new DOMError(window, NS_ERROR_DOM_TYPE_ERR);
+  // An aborted fetch must surface as AbortError: consumers branch on the
+  // name, and a dropped connection must stay distinguishable from a cancel.
+  nsresult status = NS_ERROR_DOM_TYPE_ERR;
+  if (aError == NS_ERROR_DOM_ABORT_ERR ||
+      aError == NS_BINDING_ABORTED ||
+      aError == NS_ERROR_ABORT) {
+    status = NS_ERROR_DOM_ABORT_ERR;
+  }
+
+  RefPtr<DOMException> error = DOMException::Create(status);
 
   JS::Rooted<JS::Value> errorValue(aCx);
   if (ToJSValue(aCx, error, &errorValue)) {

@@ -4287,8 +4287,11 @@ ReadableStreamCloseInternal(JSContext* cx, Handle<ReadableStream*> stream)
                   return false;
           }
 
-          // Step b: Set reader.[[readRequests]] to an empty List.
-          reader->setFixedSlot(ReaderSlot_Requests, UndefinedValue());
+          // Step b: Set reader.[[readRequests]] to an empty List. Keep this an
+          // actual List rather than undefined: both ReadableStreamErrorInternal
+          // and ReadableStreamGetNumReadRequests assume an object here.
+          if (!SetNewList(cx, reader, ReaderSlot_Requests))
+              return false;
       }
   }
 
@@ -4337,15 +4340,17 @@ ReadableStreamErrorInternal(JSContext* cx, Handle<ReadableStream*> stream, Handl
     // Step a: Repeat for each readRequest that is an element of
     //         reader.[[readRequests]],
     val = reader->getFixedSlot(ReaderSlot_Requests);
-    RootedNativeObject readRequests(cx, &val.toObject().as<NativeObject>());
-    Rooted<PromiseObject*> readRequest(cx);
-    uint32_t len = readRequests->getDenseInitializedLength();
-    for (uint32_t i = 0; i < len; i++) {
-        // Step i: Reject readRequest.[[promise]] with e.
-        val = readRequests->getDenseElement(i);
-        readRequest = &val.toObject().as<PromiseObject>();
-        if (!PromiseObject::reject(cx, readRequest, e))
-            return false;
+    if (val.isObject()) {
+        RootedNativeObject readRequests(cx, &val.toObject().as<NativeObject>());
+        Rooted<PromiseObject*> readRequest(cx);
+        uint32_t len = readRequests->getDenseInitializedLength();
+        for (uint32_t i = 0; i < len; i++) {
+            // Step i: Reject readRequest.[[promise]] with e.
+            val = readRequests->getDenseElement(i);
+            readRequest = &val.toObject().as<PromiseObject>();
+            if (!PromiseObject::reject(cx, readRequest, e))
+                return false;
+        }
     }
 
     // Step b: Set reader.[[readRequests]] to a new empty List.
@@ -4413,6 +4418,8 @@ ReadableStreamGetNumReadRequests(ReadableStream* stream)
         return 0;
     NativeObject* reader = ReaderFromStream(stream);
     Value readRequests = reader->getFixedSlot(ReaderSlot_Requests);
+    if (!readRequests.isObject())
+        return 0;
     return readRequests.toObject().as<NativeObject>().getDenseInitializedLength();
 }
 
@@ -6245,7 +6252,7 @@ ReadableByteStreamControllerPullSteps(JSContext* cx, HandleNativeObject controll
             if (!view)
                 return nullptr;
 
-            size_t bytesWritten;
+            size_t bytesWritten = 0;
             {
                 JS::AutoCheckCannotGC noGC(cx);
                 bool dummy;
@@ -6257,7 +6264,27 @@ ReadableByteStreamControllerPullSteps(JSContext* cx, HandleNativeObject controll
                    queueTotalSize, &bytesWritten);
             }
 
+            if (!stream->readable()) {
+                // The callback settled the stream itself while filling the view:
+                // end of stream closes it, an I/O failure errors it. Either way
+                // the pending read request has already been settled and
+                // HandleQueueDrain would assert on the stream state, so report
+                // the settled outcome instead of fulfilling a second time.
+                if (stream->errored()) {
+                    RootedValue storedError(cx, stream->getFixedSlot(StreamSlot_StoredError));
+                    return PromiseObject::unforgeableReject(cx, storedError);
+                }
+
+                RootedObject iterResult(cx, CreateIterResultObject(cx, UndefinedHandleValue, true));
+                if (!iterResult)
+                    return nullptr;
+                RootedValue iterResultVal(cx, ObjectValue(*iterResult));
+                return PromiseObject::unforgeableResolve(cx, iterResultVal);
+            }
+
             queueTotalSize = queueTotalSize - bytesWritten;
+            if (queueTotalSize < 0)
+                queueTotalSize = 0;
         } else {
             // Step 3.b: Let entry be the first element of this.[[queue]].
             // Step 3.c: Remove entry from this.[[queue]], shifting all other elements
@@ -8086,9 +8113,9 @@ ReadableStream::updateDataAvailableFromSource(JSContext* cx, Handle<ReadableStre
     RemoveControllerFlags(controller, ControllerFlag_Pulling | ControllerFlag_PullAgain);
 
 #if DEBUG
-    uint32_t oldAvailableData = controller->getFixedSlot(QueueContainerSlot_TotalSize).toInt32();
+    double oldAvailableData = controller->getFixedSlot(QueueContainerSlot_TotalSize).toNumber();
 #endif // DEBUG
-    controller->setFixedSlot(QueueContainerSlot_TotalSize, Int32Value(availableData));
+    controller->setFixedSlot(QueueContainerSlot_TotalSize, NumberValue(availableData));
 
     // Step 8.a: If ! ReadableStreamGetNumReadRequests(stream) is 0,
     // Reordered because for externally-sourced streams it applies regardless
@@ -8112,7 +8139,7 @@ ReadableStream::updateDataAvailableFromSource(JSContext* cx, Handle<ReadableStre
         Value val = controller->getFixedSlot(ControllerSlot_UnderlyingSource);
         void* underlyingSource = val.toPrivate();
 
-        size_t bytesWritten;
+        size_t bytesWritten = 0;
         {
             JS::AutoCheckCannotGC noGC(cx);
             bool dummy;
@@ -8124,13 +8151,22 @@ ReadableStream::updateDataAvailableFromSource(JSContext* cx, Handle<ReadableStre
                availableData, &bytesWritten);
         }
 
+        if (!stream->readable()) {
+            // The callback closed or errored the stream while filling the view.
+            // That already rejected or resolved the pending request and cleared
+            // the list, so fulfilling again would shift from an empty list.
+            return true;
+        }
+
         // Step iii: Perform ! ReadableStreamFulfillReadRequest(stream, transferredView, false).
         RootedValue chunk(cx, ObjectValue(*transferredView));
         if (!ReadableStreamFulfillReadOrReadIntoRequest(cx, stream, chunk, false))
             return false;
 
-        controller->setFixedSlot(QueueContainerSlot_TotalSize,
-                                 Int32Value(availableData - bytesWritten));
+        double remaining = double(availableData) - double(bytesWritten);
+        if (remaining < 0)
+            remaining = 0;
+        controller->setFixedSlot(QueueContainerSlot_TotalSize, NumberValue(remaining));
     } else if (ReadableStreamHasBYOBReader(stream)) {
         // Step 9: Otherwise,
         // Step a: If ! ReadableStreamHasBYOBReader(stream) is true,

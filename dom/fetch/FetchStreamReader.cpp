@@ -148,9 +148,7 @@ FetchStreamReader::CloseAndRelease(JSContext* aCx, nsresult aStatus)
 
   RefPtr<FetchStreamReader> kungFuDeathGrip = this;
 
-  if (aCx) {
-    MOZ_ASSERT(mReader);
-
+  if (aCx && mReader) {
     RefPtr<DOMException> error = DOMException::Create(aStatus);
 
     JS::Rooted<JS::Value> errorValue(aCx);
@@ -173,7 +171,7 @@ FetchStreamReader::CloseAndRelease(JSContext* aCx, nsresult aStatus)
   mWorkerHolder = nullptr;
 
   mReader = nullptr;
-  mBuffer = nullptr;
+  mBuffer.Clear();
 }
 
 void
@@ -190,7 +188,10 @@ FetchStreamReader::StartConsuming(JSContext* aCx,
                                                            JS::ReadableStreamReaderMode::Default));
   if (!reader) {
     aRv.StealExceptionFromJSContext(aCx);
-    CloseAndRelease(aCx, NS_ERROR_DOM_INVALID_STATE_ERR);
+    // A locked or already-errored stream shouldn't take the whole body down
+    // with an abort: close the pipe cleanly so the consumer sees an empty
+    // body rather than a failure.
+    CloseAndRelease(aCx, NS_BASE_STREAM_CLOSED);
     return;
   }
 
@@ -216,7 +217,7 @@ FetchStreamReader::OnOutputStreamReady(nsIAsyncOutputStream* aStream)
     return NS_OK;
   }
 
-  if (mBuffer) {
+  if (!mBuffer.IsEmpty()) {
     return WriteBuffer();
   }
 
@@ -270,19 +271,18 @@ FetchStreamReader::ResolvedCallback(JSContext* aCx,
 
   if (valueDone.mDone) {
     // Stream is completed.
-    CloseAndRelease(aCx, NS_ERROR_DOM_INVALID_STATE_ERR);
+    CloseAndRelease(aCx, NS_BASE_STREAM_CLOSED);
     return;
   }
 
-  UniquePtr<FetchReadableStreamReadDataArray> value(
-    new FetchReadableStreamReadDataArray);
-  if (!value->Init(aCx, aValue) || !value->mValue.WasPassed()) {
+  FetchReadableStreamReadDataArray value;
+  if (!value.Init(aCx, aValue) || !value.mValue.WasPassed()) {
     JS_ClearPendingException(aCx);
     CloseAndRelease(aCx, NS_ERROR_DOM_INVALID_STATE_ERR);
     return;
   }
 
-  Uint8Array& array = value->mValue.Value();
+  Uint8Array& array = value.mValue.Value();
   array.ComputeLengthAndData();
   uint32_t len = array.Length();
 
@@ -292,8 +292,11 @@ FetchStreamReader::ResolvedCallback(JSContext* aCx,
     return;
   }
 
-  MOZ_DIAGNOSTIC_ASSERT(!mBuffer);
-  mBuffer = Move(value);
+  // Copy out of JS: this buffer outlives the chunk object across WOULD_BLOCK
+  // suspensions, and nothing traces the Uint8Array held by mBuffer.
+  MOZ_DIAGNOSTIC_ASSERT(mBuffer.IsEmpty());
+  mBuffer.SetLength(len);
+  memcpy(mBuffer.Elements(), array.Data(), len);
 
   mBufferOffset = 0;
   mBufferRemaining = len;
@@ -309,11 +312,9 @@ FetchStreamReader::ResolvedCallback(JSContext* aCx,
 nsresult
 FetchStreamReader::WriteBuffer()
 {
-  MOZ_ASSERT(mBuffer);
-  MOZ_ASSERT(mBuffer->mValue.WasPassed());
+  MOZ_ASSERT(!mBuffer.IsEmpty());
 
-  Uint8Array& array = mBuffer->mValue.Value();
-  char* data = reinterpret_cast<char*>(array.Data());
+  char* data = mBuffer.Elements();
 
   while (1) {
     uint32_t written = 0;
@@ -333,7 +334,7 @@ FetchStreamReader::WriteBuffer()
     mBufferOffset += written;
 
     if (mBufferRemaining == 0) {
-      mBuffer = nullptr;
+      mBuffer.Clear();
       break;
     }
   }
