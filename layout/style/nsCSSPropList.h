@@ -1544,6 +1544,16 @@ CSS_PROP_VISIBILITY(
     kColorAdjustKTable,
     CSS_PROP_NO_OFFSET,
     eStyleAnimType_Discrete)
+CSS_PROP_VISIBILITY(
+    color-scheme,
+    color_scheme,
+    ColorScheme,
+    CSS_PROPERTY_PARSE_FUNCTION,
+    "",
+    0,
+    nullptr,
+    CSS_PROP_NO_OFFSET,
+    eStyleAnimType_Discrete)
 CSS_PROP_SVG(
     color-interpolation,
     color_interpolation,

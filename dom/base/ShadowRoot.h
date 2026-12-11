@@ -15,6 +15,7 @@
 #include "nsTHashtable.h"
 #include "nsXBLBinding.h"
 
+class nsCSSRuleProcessor;
 class nsIAtom;
 class nsIContent;
 class nsXBLPrototypeBinding;
@@ -43,8 +44,7 @@ public:
   NS_DECL_NSIMUTATIONOBSERVER_CONTENTREMOVED
 
   ShadowRoot(Element* aElement, bool aClosed,
-             already_AddRefed<mozilla::dom::NodeInfo>&& aNodeInfo,
-             nsXBLPrototypeBinding* aProtoBinding);
+             already_AddRefed<mozilla::dom::NodeInfo>&& aNodeInfo);
 
   // Shadow DOM v1
   Element* Host();
@@ -116,8 +116,9 @@ public:
 
   void SetInsertionPointChanged() { mInsertionPointChanged = true; }
 
-  nsXBLBinding* GetAssociatedBinding() { return mAssociatedBinding; }
-  void SetAssociatedBinding(nsXBLBinding* aBinding) { mAssociatedBinding = aBinding; }
+  nsCSSRuleProcessor* EnsureRuleProcessor();
+  void ClearRuleProcessor();
+  void AppendAllSheets(nsTArray<StyleSheet*>& aArray) const;
 
   JSObject* WrapObject(JSContext* aCx, JS::Handle<JSObject*> aGivenProto) override;
 
@@ -152,12 +153,8 @@ protected:
   // are in the shadow tree and should be kept alive by its parent.
   nsClassHashtable<nsStringHashKey, nsTArray<mozilla::dom::HTMLSlotElement*>> mSlotMap;
 
-  nsXBLPrototypeBinding* mProtoBinding;
-
-  // It is necessary to hold a reference to the associated nsXBLBinding
-  // because the binding holds a reference on the nsXBLDocumentInfo that
-  // owns |mProtoBinding|.
-  RefPtr<nsXBLBinding> mAssociatedBinding;
+  // Cached rule processor built from mStyleSheets and mAdoptedStyleSheets.
+  RefPtr<nsCSSRuleProcessor> mRuleProcessor;
 
   // A boolean that indicates that an insertion point was added or removed
   // from this ShadowRoot and that the nodes need to be redistributed into

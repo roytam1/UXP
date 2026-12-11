@@ -1040,6 +1040,8 @@ void MacroAssembler::AddSubMacro(const Register& rd,
       (rn.IsZero() && !operand.IsShiftedRegister())                ||
       (operand.IsShiftedRegister() && (operand.shift() == ROR))) {
     UseScratchRegisterScope temps(this);
+    // Callers can hold a live operand in a scratch register across macros.
+    temps.Exclude(rd, rn, operand.maybeReg());
     Register temp = temps.AcquireSameSizeAs(rn);
 
     // VIXL can acquire temp registers. Assert that the caller is aware.

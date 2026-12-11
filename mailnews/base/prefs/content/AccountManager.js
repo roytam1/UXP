@@ -906,6 +906,15 @@ function initAccountActionsButtons(menupopup) {
     document.getElementById("accountActionsDropdownSetDefault"),
     document.getElementById("accountActionsDropdownRemove"));
 
+  let moveUpItem = document.getElementById("accountActionsDropdownMoveUp");
+  let moveDownItem = document.getElementById("accountActionsDropdownMoveDown");
+  if (moveUpItem) {
+    moveUpItem.disabled = !gAccountTreeDragDrop.canMoveSelectedAccount(-1);
+  }
+  if (moveDownItem) {
+    moveDownItem.disabled = !gAccountTreeDragDrop.canMoveSelectedAccount(1);
+  }
+
   updateBlockedItems(menupopup.childNodes, true);
 }
 
@@ -1601,4 +1610,231 @@ var gAccountTree = {
     treecell.setAttribute("properties",
                           "folderNameCol isServer-true serverType-smtp");
   }
+};
+
+
+var gAccountTreeDragDrop = {
+  _draggedKey: null,
+  _dropTarget: null,
+  _dropPosition: null,
+
+  _isLocalFolderLocked(aAccount) {
+    if (!aAccount) {
+      return false;
+    }
+    if (!Services.prefs.getBoolPref("mail.accountmanager.localfolderfirst", false)) {
+      return false;
+    }
+    return aAccount.key == "account1" ||
+           (aAccount.incomingServer && aAccount.incomingServer.type == "none");
+  },
+
+  _getTopLevelAccountItem(aEvent) {
+    let tree = document.getElementById("accounttree");
+    let row = tree.treeBoxObject.getRowAt(aEvent.clientX, aEvent.clientY);
+    if (row < 0) {
+      return null;
+    }
+    let item = tree.contentView.getItemAtIndex(row);
+    if (!item || !item.parentNode || item.parentNode.id != "account-tree-children") {
+      return null;
+    }
+    if (!item._account) {
+      return null;
+    }
+    return { item, row, tree };
+  },
+
+  _clearIndicator() {
+    if (this._dropTarget) {
+      let props = (this._dropTarget.getAttribute("properties") || "")
+        .replace(/\bdrop-(?:before|after)\b/g, "")
+        .trim();
+      if (props) {
+        this._dropTarget.setAttribute("properties", props);
+      } else {
+        this._dropTarget.removeAttribute("properties");
+      }
+      let tree = document.getElementById("accounttree");
+      if (tree && tree.treeBoxObject) {
+        tree.treeBoxObject.invalidate();
+      }
+      this._dropTarget = null;
+    }
+    this._dropPosition = null;
+  },
+
+  onDragStart(aEvent) {
+    let hit = this._getTopLevelAccountItem(aEvent);
+    if (!hit) {
+      aEvent.preventDefault();
+      return;
+    }
+    if (this._isLocalFolderLocked(hit.item._account)) {
+      aEvent.preventDefault();
+      return;
+    }
+    this._draggedKey = hit.item._account.key;
+    aEvent.dataTransfer.setData("text/x-moz-account-key", this._draggedKey);
+    aEvent.dataTransfer.effectAllowed = "move";
+  },
+
+  onDragOver(aEvent) {
+    if (!this._draggedKey) {
+      return;
+    }
+    let hit = this._getTopLevelAccountItem(aEvent);
+    if (!hit || hit.item._account.key == this._draggedKey) {
+      this._clearIndicator();
+      return;
+    }
+
+    let coords = hit.tree.treeBoxObject.getCoordsForCellItem(
+      hit.row, hit.tree.columns[0], "cell"
+    );
+    let treeRect = hit.tree.treeBoxObject.treeBody.getBoundingClientRect();
+    let midY = treeRect.top + coords.y + (coords.height / 2);
+    let pos = aEvent.clientY < midY ? "before" : "after";
+
+    if (pos == "before" && this._isLocalFolderLocked(hit.item._account)) {
+      this._clearIndicator();
+      return;
+    }
+
+    aEvent.preventDefault();
+    aEvent.dataTransfer.dropEffect = "move";
+
+    let targetRow = hit.item.firstChild;
+    if (this._dropTarget != targetRow || this._dropPosition != pos) {
+      this._clearIndicator();
+      this._dropTarget = targetRow;
+      this._dropPosition = pos;
+      let existing = (targetRow.getAttribute("properties") || "").trim();
+      let propName = pos == "before" ? "drop-before" : "drop-after";
+      targetRow.setAttribute(
+        "properties",
+        existing ? `${existing} ${propName}` : propName
+      );
+      hit.tree.treeBoxObject.invalidateRow(hit.row);
+    }
+  },
+
+  onDragLeave(aEvent) {
+    if (aEvent.target && aEvent.target.id == "account-tree-children") {
+      this._clearIndicator();
+    }
+  },
+
+  onDrop(aEvent) {
+    if (!this._draggedKey) {
+      return;
+    }
+    let hit = this._getTopLevelAccountItem(aEvent);
+    let pos = this._dropPosition;
+    this._clearIndicator();
+
+    if (!hit || !pos || hit.item._account.key == this._draggedKey) {
+      return;
+    }
+    if (pos == "before" && this._isLocalFolderLocked(hit.item._account)) {
+      return;
+    }
+
+    let container = document.getElementById("account-tree-children");
+    let draggedItem = null;
+    for (let child = container.firstChild; child; child = child.nextSibling) {
+      if (child._account && child._account.key == this._draggedKey) {
+        draggedItem = child;
+        break;
+      }
+    }
+    if (!draggedItem) {
+      return;
+    }
+
+    aEvent.preventDefault();
+    if (pos == "before") {
+      container.insertBefore(draggedItem, hit.item);
+    } else {
+      container.insertBefore(draggedItem, hit.item.nextSibling);
+    }
+
+    let orderedKeys = [];
+    for (let child = container.firstChild; child; child = child.nextSibling) {
+      if (child._account) {
+        orderedKeys.push(child._account.key);
+      }
+    }
+
+    MailServices.accounts.reorderAccounts(orderedKeys.join(","));
+
+    let newIndex = hit.tree.contentView.getIndexOfItem(draggedItem);
+    if (newIndex >= 0) {
+      hit.tree.view.selection.select(newIndex);
+    }
+    this._draggedKey = null;
+  },
+
+  onDragEnd(aEvent) {
+    this._clearIndicator();
+    this._draggedKey = null;
+  },
+
+  _getAccountItems() {
+    let container = document.getElementById("account-tree-children");
+    let items = [];
+    for (let child = container.firstChild; child; child = child.nextSibling) {
+      if (child._account) {
+        items.push(child);
+      }
+    }
+    return items;
+  },
+
+  canMoveSelectedAccount(aDirection) {
+    let account = getCurrentAccount();
+    if (!account || this._isLocalFolderLocked(account)) {
+      return false;
+    }
+    let items = this._getAccountItems();
+    let idx = items.findIndex(aItem => aItem._account.key == account.key);
+    if (idx < 0) {
+      return false;
+    }
+    let targetIdx = idx + aDirection;
+    if (targetIdx < 0 || targetIdx >= items.length) {
+      return false;
+    }
+    if (aDirection < 0 && this._isLocalFolderLocked(items[targetIdx]._account)) {
+      return false;
+    }
+    return true;
+  },
+
+  moveSelectedAccount(aDirection) {
+    if (!this.canMoveSelectedAccount(aDirection)) {
+      return;
+    }
+    let account = getCurrentAccount();
+    let container = document.getElementById("account-tree-children");
+    let items = this._getAccountItems();
+    let idx = items.findIndex(aItem => aItem._account.key == account.key);
+    let item = items[idx];
+    let target = items[idx + aDirection];
+
+    if (aDirection < 0) {
+      container.insertBefore(item, target);
+    } else {
+      container.insertBefore(item, target.nextSibling);
+    }
+
+    let orderedKeys = this._getAccountItems().map(aItem => aItem._account.key);
+    MailServices.accounts.reorderAccounts(orderedKeys.join(","));
+
+    let tree = document.getElementById("accounttree");
+    let newIndex = tree.contentView.getIndexOfItem(item);
+    if (newIndex >= 0) {
+      tree.view.selection.select(newIndex);
+    }
+  },
 };

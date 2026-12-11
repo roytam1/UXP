@@ -12,6 +12,7 @@
 #include "nsIDOMNode.h"
 #include "nsIDOMElement.h"
 #include "nsCycleCollectionParticipant.h"
+#include "mozilla/dom/ShadowRoot.h"
 
 void
 nsReferencedElement::Reset(nsIContent* aFromContent, nsIURI* aURI,
@@ -47,6 +48,15 @@ nsReferencedElement::Reset(nsIContent* aFromContent, nsIURI* aURI,
 
   nsIContent* bindingParent = aFromContent->GetBindingParent();
   if (bindingParent) {
+    if (mozilla::dom::ShadowRoot* shadowRoot = aFromContent->GetContainingShadow()) {
+      bool isEqualExceptRef;
+      rv = aURI->EqualsExceptRef(doc->GetDocumentURI(), &isEqualExceptRef);
+      if (NS_SUCCEEDED(rv) && isEqualExceptRef) {
+        mElement = shadowRoot->GetElementById(ref);
+        return;
+      }
+    }
+
     nsXBLBinding* binding = bindingParent->GetXBLBinding();
     if (!binding) {
       // This happens, for example, if aFromContent is part of the content

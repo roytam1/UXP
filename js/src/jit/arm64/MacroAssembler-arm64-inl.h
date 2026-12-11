@@ -30,25 +30,25 @@ MacroAssembler::move64(Imm64 imm, Register64 dest)
 void
 MacroAssembler::moveFloat32ToGPR(FloatRegister src, Register dest)
 {
-    MOZ_CRASH("NYI: moveFloat32ToGPR");
+    Fmov(ARMRegister(dest, 32), ARMFPRegister(src, 32));
 }
 
 void
 MacroAssembler::moveGPRToFloat32(Register src, FloatRegister dest)
 {
-    MOZ_CRASH("NYI: moveGPRToFloat32");
+    Fmov(ARMFPRegister(dest, 32), ARMRegister(src, 32));
 }
 
 void
 MacroAssembler::move8SignExtend(Register src, Register dest)
 {
-    MOZ_CRASH("NYI: move8SignExtend");
+    Sxtb(ARMRegister(dest, 32), ARMRegister(src, 32));
 }
 
 void
 MacroAssembler::move16SignExtend(Register src, Register dest)
 {
-    MOZ_CRASH("NYI: move16SignExtend");
+    Sxth(ARMRegister(dest, 32), ARMRegister(src, 32));
 }
 
 // ===============================================================
@@ -123,7 +123,7 @@ MacroAssembler::and64(Imm64 imm, Register64 dest)
 void
 MacroAssembler::and64(Register64 src, Register64 dest)
 {
-    MOZ_CRASH("NYI: and64");
+    And(ARMRegister(dest.reg, 64), ARMRegister(dest.reg, 64), ARMRegister(src.reg, 64));
 }
 
 void
@@ -379,7 +379,7 @@ MacroAssembler::subPtr(const Address& addr, Register dest)
 void
 MacroAssembler::sub64(Register64 src, Register64 dest)
 {
-    MOZ_CRASH("NYI: sub64");
+    Sub(ARMRegister(dest.reg, 64), ARMRegister(dest.reg, 64), ARMRegister(src.reg, 64));
 }
 
 void
@@ -397,7 +397,7 @@ MacroAssembler::subFloat32(FloatRegister src, FloatRegister dest)
 void
 MacroAssembler::mul32(Register rhs, Register srcDest)
 {
-    MOZ_CRASH("NYI - mul32");
+    Mul(ARMRegister(srcDest, 32), ARMRegister(srcDest, 32), ARMRegister(rhs, 32));
 }
 
 void
@@ -428,7 +428,7 @@ MacroAssembler::mul64(Imm64 imm, const Register64& dest)
 void
 MacroAssembler::mul64(const Register64& src, const Register64& dest, const Register temp)
 {
-    MOZ_CRASH("NYI: mul64");
+    Mul(ARMRegister(dest.reg, 64), ARMRegister(dest.reg, 64), ARMRegister(src.reg, 64));
 }
 
 void
@@ -466,13 +466,26 @@ MacroAssembler::mulDoublePtr(ImmPtr imm, Register temp, FloatRegister dest)
 void
 MacroAssembler::quotient32(Register rhs, Register srcDest, bool isUnsigned)
 {
-    MOZ_CRASH("NYI - quotient32");
+    const ARMRegister lhs(srcDest, 32);
+    const ARMRegister divisor(rhs, 32);
+    if (isUnsigned)
+        Udiv(lhs, lhs, divisor);
+    else
+        Sdiv(lhs, lhs, divisor);
 }
 
 void
 MacroAssembler::remainder32(Register rhs, Register srcDest, bool isUnsigned)
 {
-    MOZ_CRASH("NYI - remainder32");
+    vixl::UseScratchRegisterScope temps(this);
+    const ARMRegister quotient = temps.AcquireW();
+    const ARMRegister lhs(srcDest, 32);
+    const ARMRegister divisor(rhs, 32);
+    if (isUnsigned)
+        Udiv(quotient, lhs, divisor);
+    else
+        Sdiv(quotient, lhs, divisor);
+    Msub(lhs, quotient, divisor, lhs);
 }
 
 void
@@ -521,49 +534,49 @@ MacroAssembler::negateDouble(FloatRegister reg)
 void
 MacroAssembler::absFloat32(FloatRegister src, FloatRegister dest)
 {
-    MOZ_CRASH("NYI - absFloat32");
+    Fabs(ARMFPRegister(dest, 32), ARMFPRegister(src, 32));
 }
 
 void
 MacroAssembler::absDouble(FloatRegister src, FloatRegister dest)
 {
-    MOZ_CRASH("NYI - absDouble");
+    Fabs(ARMFPRegister(dest, 64), ARMFPRegister(src, 64));
 }
 
 void
 MacroAssembler::sqrtFloat32(FloatRegister src, FloatRegister dest)
 {
-    MOZ_CRASH("NYI - sqrtFloat32");
+    Fsqrt(ARMFPRegister(dest, 32), ARMFPRegister(src, 32));
 }
 
 void
 MacroAssembler::sqrtDouble(FloatRegister src, FloatRegister dest)
 {
-    MOZ_CRASH("NYI - sqrtDouble");
+    Fsqrt(ARMFPRegister(dest, 64), ARMFPRegister(src, 64));
 }
 
 void
 MacroAssembler::minFloat32(FloatRegister other, FloatRegister srcDest, bool handleNaN)
 {
-    MOZ_CRASH("NYI - minFloat32");
+    Fmin(ARMFPRegister(srcDest, 32), ARMFPRegister(srcDest, 32), ARMFPRegister(other, 32));
 }
 
 void
 MacroAssembler::minDouble(FloatRegister other, FloatRegister srcDest, bool handleNaN)
 {
-    MOZ_CRASH("NYI - minDouble");
+    Fmin(ARMFPRegister(srcDest, 64), ARMFPRegister(srcDest, 64), ARMFPRegister(other, 64));
 }
 
 void
 MacroAssembler::maxFloat32(FloatRegister other, FloatRegister srcDest, bool handleNaN)
 {
-    MOZ_CRASH("NYI - maxFloat32");
+    Fmax(ARMFPRegister(srcDest, 32), ARMFPRegister(srcDest, 32), ARMFPRegister(other, 32));
 }
 
 void
 MacroAssembler::maxDouble(FloatRegister other, FloatRegister srcDest, bool handleNaN)
 {
-    MOZ_CRASH("NYI - maxDouble");
+    Fmax(ARMFPRegister(srcDest, 64), ARMFPRegister(srcDest, 64), ARMFPRegister(other, 64));
 }
 
 // ===============================================================
@@ -586,7 +599,7 @@ MacroAssembler::lshift64(Imm32 imm, Register64 dest)
 void
 MacroAssembler::lshift64(Register shift, Register64 srcDest)
 {
-    MOZ_CRASH("NYI: lshift64");
+    Lsl(ARMRegister(srcDest.reg, 64), ARMRegister(srcDest.reg, 64), ARMRegister(shift, 64));
 }
 
 void
@@ -659,19 +672,19 @@ MacroAssembler::rshift64(Imm32 imm, Register64 dest)
 void
 MacroAssembler::rshift64(Register shift, Register64 srcDest)
 {
-    MOZ_CRASH("NYI: rshift64");
+    Lsr(ARMRegister(srcDest.reg, 64), ARMRegister(srcDest.reg, 64), ARMRegister(shift, 64));
 }
 
 void
 MacroAssembler::rshift64Arithmetic(Imm32 imm, Register64 dest)
 {
-    MOZ_CRASH("NYI: rshift64Arithmetic");
+    Asr(ARMRegister(dest.reg, 64), ARMRegister(dest.reg, 64), imm.value & 63);
 }
 
 void
 MacroAssembler::rshift64Arithmetic(Register shift, Register64 srcDest)
 {
-    MOZ_CRASH("NYI: rshift64Arithmetic");
+    Asr(ARMRegister(srcDest.reg, 64), ARMRegister(srcDest.reg, 64), ARMRegister(shift, 64));
 }
 
 // ===============================================================
@@ -699,25 +712,34 @@ MacroAssembler::cmpPtrSet(Condition cond, T1 lhs, T2 rhs, Register dest)
 void
 MacroAssembler::rotateLeft(Imm32 count, Register input, Register dest)
 {
-    MOZ_CRASH("NYI: rotateLeft by immediate");
+    Ror(ARMRegister(dest, 32), ARMRegister(input, 32), -uint32_t(count.value) & 31);
 }
 
 void
 MacroAssembler::rotateLeft(Register count, Register input, Register dest)
 {
-    MOZ_CRASH("NYI: rotateLeft by register");
+    vixl::UseScratchRegisterScope temps(this);
+    const ARMRegister shift = temps.AcquireW();
+    Neg(shift, ARMRegister(count, 32));
+    Ror(ARMRegister(dest, 32), ARMRegister(input, 32), shift);
 }
 
 void
 MacroAssembler::rotateRight(Imm32 count, Register input, Register dest)
 {
-    MOZ_CRASH("NYI: rotateRight by immediate");
+    Ror(ARMRegister(dest, 32), ARMRegister(input, 32), uint32_t(count.value) & 31);
 }
 
 void
 MacroAssembler::rotateRight(Register count, Register input, Register dest)
 {
-    MOZ_CRASH("NYI: rotateRight by register");
+    Ror(ARMRegister(dest, 32), ARMRegister(input, 32), ARMRegister(count, 32));
+}
+
+void
+MacroAssembler::rotateLeft64(Imm32 count, Register64 input, Register64 dest)
+{
+    Ror(ARMRegister(dest.reg, 64), ARMRegister(input.reg, 64), -uint32_t(count.value) & 63);
 }
 
 void
@@ -738,25 +760,27 @@ MacroAssembler::rotateRight64(Register count, Register64 input, Register64 dest,
 void
 MacroAssembler::clz32(Register src, Register dest, bool knownNotZero)
 {
-    MOZ_CRASH("NYI: clz32");
+    Clz(ARMRegister(dest, 32), ARMRegister(src, 32));
 }
 
 void
 MacroAssembler::ctz32(Register src, Register dest, bool knownNotZero)
 {
-    MOZ_CRASH("NYI: ctz32");
+    Rbit(ARMRegister(dest, 32), ARMRegister(src, 32));
+    Clz(ARMRegister(dest, 32), ARMRegister(dest, 32));
 }
 
 void
 MacroAssembler::clz64(Register64 src, Register dest)
 {
-    MOZ_CRASH("NYI: clz64");
+    Clz(ARMRegister(dest, 64), ARMRegister(src.reg, 64));
 }
 
 void
 MacroAssembler::ctz64(Register64 src, Register dest)
 {
-    MOZ_CRASH("NYI: ctz64");
+    Rbit(ARMRegister(dest, 64), ARMRegister(src.reg, 64));
+    Clz(ARMRegister(dest, 64), ARMRegister(dest, 64));
 }
 
 void
@@ -1683,7 +1707,8 @@ MacroAssembler::storeFloat32x3(FloatRegister src, const BaseIndex& dest)
 void
 MacroAssembler::memoryBarrier(MemoryBarrierBits barrier)
 {
-    MOZ_CRASH("NYI");
+    if (barrier != MembarNobits)
+        Dmb(vixl::InnerShareable, vixl::BarrierAll);
 }
 
 // ===============================================================

@@ -113,7 +113,14 @@ EmitBaselineTailCallVM(JitCode* target, MacroAssembler& masm, uint32_t argSize)
 inline void
 EmitIonTailCallVM(JitCode* target, MacroAssembler& masm, uint32_t stackSize)
 {
-    MOZ_CRASH("Not implemented yet.");
+    masm.loadPtr(Address(masm.getStackPointer(), stackSize), r0);
+    masm.rshiftPtr(Imm32(FRAMESIZE_SHIFT), r0);
+    masm.addPtr(Imm32(stackSize + JitStubFrameLayout::Size() - sizeof(void*)), r0);
+
+    // The VM wrapper saves the link register as the exit frame return address.
+    masm.makeFrameDescriptor(r0, JitFrame_IonJS, ExitFrameLayout::Size());
+    masm.push(r0);
+    masm.branch(target);
 }
 
 inline void
@@ -139,7 +146,11 @@ EmitBaselineCallVM(JitCode* target, MacroAssembler& masm)
 inline void
 EmitIonCallVM(JitCode* target, size_t stackSlots, MacroAssembler& masm)
 {
-    MOZ_CRASH("Not implemented yet.");
+    uint32_t descriptor = MakeFrameDescriptor(masm.framePushed(), JitFrame_IonStub,
+                                              ExitFrameLayout::Size());
+    masm.Push(Imm32(descriptor));
+    masm.callJit(target);
+    masm.implicitPop(stackSlots * sizeof(void*) + ExitFrameLayout::Size() - sizeof(void*));
 }
 
 // Size of values pushed by EmitEnterStubFrame.
@@ -174,7 +185,9 @@ EmitBaselineEnterStubFrame(MacroAssembler& masm, Register scratch)
 inline void
 EmitIonEnterStubFrame(MacroAssembler& masm, Register scratch)
 {
-    MOZ_CRASH("Not implemented yet.");
+    // The return address is part of the caller's frame.
+    masm.push(ICTailCallReg);
+    masm.Push(ICStubReg);
 }
 
 inline void
@@ -205,7 +218,8 @@ EmitBaselineLeaveStubFrame(MacroAssembler& masm, bool calledIntoIon = false)
 inline void
 EmitIonLeaveStubFrame(MacroAssembler& masm)
 {
-    MOZ_CRASH("Not implemented yet.");
+    masm.Pop(ICStubReg);
+    masm.pop(ICTailCallReg);
 }
 
 inline void

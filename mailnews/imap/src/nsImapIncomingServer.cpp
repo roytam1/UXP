@@ -71,6 +71,8 @@ nsImapIncomingServer::nsImapIncomingServer()
   m_capability = kCapabilityUndefined;
   mDoingSubscribeDialog = false;
   mDoingLsub = false;
+  mPendingSubscribeCount = 0;
+  mPendingSubscribeRediscover = false;
   m_canHaveFilters = true;
   m_userAuthenticated = false;
   m_shuttingDown = false;
@@ -965,7 +967,14 @@ nsImapIncomingServer::PerformExpand(nsIMsgWindow *aMsgWindow)
   NS_ENSURE_SUCCESS(rv, rv);
 
   if (password.IsEmpty())
-    return NS_OK;
+  {
+    nsMsgAuthMethodValue authMethod = 0;
+    GetAuthMethod(&authMethod);
+    if (authMethod != nsMsgAuthMethod::OAuth2)
+    {
+      return NS_OK;
+    }
+  }
 
   rv = ResetFoldersToUnverified(nullptr);
 
@@ -2395,8 +2404,19 @@ nsImapIncomingServer::OnStopRunningUrl(nsIURI *url, nsresult exitCode)
       NS_ENSURE_SUCCESS(rv, rv);
       break;
     case nsIImapUrl::nsImapDiscoverAllBoxesUrl:
-      if (NS_SUCCEEDED(exitCode))
+      if (NS_SUCCEEDED(exitCode)) {
         DiscoveryDone();
+      }
+      break;
+    case nsIImapUrl::nsImapSubscribe:
+    case nsIImapUrl::nsImapUnsubscribe:
+      if (mPendingSubscribeCount > 0) {
+        mPendingSubscribeCount--;
+        if (mPendingSubscribeCount == 0 && mPendingSubscribeRediscover) {
+          mPendingSubscribeRediscover = false;
+          ReDiscoverAllFolders();
+        }
+      }
       break;
     case nsIImapUrl::nsImapFolderStatus:
     {
@@ -2578,10 +2598,14 @@ nsImapIncomingServer::SubscribeToFolder(const nsAString& aName, bool subscribe, 
   rv = CopyMUTF7toUTF16(folderCName, unicodeName);
   NS_ENSURE_SUCCESS(rv, rv);
 
-  if (subscribe)
-    rv = imapService->SubscribeFolder(msgFolder, unicodeName, nullptr, aUri);
-  else
-    rv = imapService->UnsubscribeFolder(msgFolder, unicodeName, nullptr, nullptr);
+  if (subscribe) {
+    rv = imapService->SubscribeFolder(msgFolder, unicodeName, this, aUri);
+  } else {
+    rv = imapService->UnsubscribeFolder(msgFolder, unicodeName, this, nullptr);
+  }
+  if (NS_SUCCEEDED(rv)) {
+    mPendingSubscribeCount++;
+  }
   return rv;
 }
 
@@ -2697,6 +2721,10 @@ nsImapIncomingServer::ClearInner()
 NS_IMETHODIMP
 nsImapIncomingServer::CommitSubscribeChanges()
 {
+  if (mPendingSubscribeCount > 0) {
+    mPendingSubscribeRediscover = true;
+    return NS_OK;
+  }
   return ReDiscoverAllFolders();
 }
 

@@ -95,7 +95,7 @@ public:
     }
   }
 
-  nsresult OpenAlternativeOutputStream(const nsACString & type, nsIOutputStream * *_retval);
+  nsresult OpenAlternativeOutputStream(const nsACString & type, int64_t predictedSize, nsIOutputStream * *_retval);
 
   void InvokeAsyncOpen(nsresult rv);
 protected:

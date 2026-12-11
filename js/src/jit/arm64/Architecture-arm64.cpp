@@ -34,7 +34,7 @@ Registers::FromName(const char* name)
 FloatRegisters::Code
 FloatRegisters::FromName(const char* name)
 {
-    for (size_t i = 0; i < Total; i++) {
+    for (size_t i = 0; i < TotalPhys; i++) {
         if (strcmp(GetName(Code(i)), name) == 0)
             return Code(i);
     }
