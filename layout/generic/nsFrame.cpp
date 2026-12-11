@@ -1298,7 +1298,7 @@ nsIFrame::ComputeBorderRadii(const nsStyleCorners& aBorderRadius,
     uint32_t hc2 = SideToHalfCorner(side, true, true);
     nscoord length =
       SideIsVertical(side) ? aBorderArea.height : aBorderArea.width;
-    nscoord sum = aRadii[hc1] + aRadii[hc2];
+    int64_t sum = int64_t(aRadii[hc1]) + int64_t(aRadii[hc2]);
     if (sum)
       haveRadius = true;
 

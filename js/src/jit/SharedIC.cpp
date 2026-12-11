@@ -2455,6 +2455,9 @@ TryAttachNativeGetAccessorPropStub(JSContext* cx, SharedStubInfo* info,
         return false;
     }
 
+    if (prop.isNonNativeProperty())
+        return true;
+
     RootedShape shape(cx, prop.maybeShape());
     ICStub* monitorStub = stub->fallbackMonitorStub()->firstMonitorStub();
 

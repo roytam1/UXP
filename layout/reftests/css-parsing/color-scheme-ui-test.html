@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>color-scheme UI Elements Test</title>
+<style>
+  :root {
+    color-scheme: light dark;
+  }
+  body {
+    font: 14px sans-serif;
+    margin: 16px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 16px;
+  }
+  section {
+    padding: 12px;
+    border: 2px solid light-dark(#999, #666);
+    background: light-dark(#fff, #1e1e1e);
+    color: light-dark(#111, #eee);
+  }
+  .auto { color-scheme: light dark; }
+  .light { color-scheme: light; }
+  .dark { color-scheme: dark; }
+  .scrollbox {
+    height: 80px;
+    overflow: scroll;
+    border: 1px solid light-dark(#ccc, #555);
+    padding: 6px;
+    margin: 8px 0;
+  }
+  .row { margin: 8px 0; }
+  a { color: light-dark(blue, #81d9fe); }
+</style>
+
+<script>
+const controls = `
+  <div class="row"><a href="#test">Sample link</a></div>
+  <div class="row"><input type="text" value="Text input"></div>
+  <div class="row"><input type="search" placeholder="Search…"></div>
+  <div class="row"><input type="number" value="42"></div>
+  <div class="row"><textarea rows="2">Textarea</textarea></div>
+  <div class="row">
+    <select>
+      <option>Option 1</option>
+      <option>Option 2</option>
+    </select>
+    <button type="button">Button</button>
+  </div>
+  <div class="row">
+    <label><input type="checkbox" checked> Check</label>
+    <label><input type="radio" name="r" checked> Radio</label>
+  </div>
+  <div class="row"><input type="range" value="60"></div>
+  <div class="row"><progress value="60" max="100"></progress> <meter value="0.7"></meter></div>
+  <div class="scrollbox">
+    Scrollable area<br>Line 2<br>Line 3<br>Line 4<br>Line 5<br>Line 6<br>Line 7<br>Line 8
+  </div>
+`;
+</script>
+
+<section class="auto"><h2>color-scheme: light dark</h2><script>document.write(controls);</script></section>
+<section class="light"><h2>color-scheme: light</h2><script>document.write(controls);</script></section>
+<section class="dark"><h2>color-scheme: dark</h2><script>document.write(controls);</script></section>

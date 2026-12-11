@@ -1750,14 +1750,14 @@ HttpChannelParent::NotifyDiversionFailed(nsresult aErrorCode,
 }
 
 nsresult
-HttpChannelParent::OpenAlternativeOutputStream(const nsACString & type, nsIOutputStream * *_retval)
+HttpChannelParent::OpenAlternativeOutputStream(const nsACString & type, int64_t predictedSize, nsIOutputStream * *_retval)
 {
   // We need to make sure the child does not call SendDocumentChannelCleanup()
   // before opening the altOutputStream, because that clears mCacheEntry.
   if (!mCacheEntry) {
     return NS_ERROR_NOT_AVAILABLE;
   }
-  return mCacheEntry->OpenAlternativeOutputStream(type, _retval);
+  return mCacheEntry->OpenAlternativeOutputStream(type, predictedSize, _retval);
 }
 
 NS_IMETHODIMP

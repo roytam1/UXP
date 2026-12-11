@@ -1283,6 +1283,13 @@ enum class StyleDisplay : uint8_t {
 #define NS_STYLE_PREFERS_COLOR_SCHEME_LIGHT     0
 #define NS_STYLE_PREFERS_COLOR_SCHEME_DARK      1
 
+// color-scheme (bitmask)
+#define NS_STYLE_COLOR_SCHEME_NORMAL            0
+#define NS_STYLE_COLOR_SCHEME_LIGHT             (1 << 0)
+#define NS_STYLE_COLOR_SCHEME_DARK              (1 << 1)
+#define NS_STYLE_COLOR_SCHEME_ONLY              (1 << 2)
+#define NS_STYLE_COLOR_SCHEME_DARK_FIRST        (1 << 3)
+
 // prefers-reduced-motion
 #define NS_STYLE_PREFERS_FULL_MOTION            0
 #define NS_STYLE_PREFERS_REDUCED_MOTION         1

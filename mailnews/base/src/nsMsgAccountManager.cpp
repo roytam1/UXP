@@ -727,6 +727,83 @@ nsMsgAccountManager::OutputAccountsPref()
                                 mAccountKeyList.get());
 }
 
+NS_IMETHODIMP
+nsMsgAccountManager::ReorderAccounts(const nsACString &aAccountKeys)
+{
+  nsresult rv = LoadAccounts();
+  NS_ENSURE_SUCCESS(rv, rv);
+
+  nsTArray<nsCOMPtr<nsIMsgAccount>> newAccounts;
+  nsTArray<bool> seen;
+  seen.SetLength(m_accounts.Length());
+  for (uint32_t i = 0; i < seen.Length(); i++)
+  {
+    seen[i] = false;
+  }
+
+  nsAutoCString keys(aAccountKeys);
+  int32_t start = 0;
+  while (start < static_cast<int32_t>(keys.Length()))
+  {
+    int32_t comma = keys.FindChar(ACCOUNT_DELIMITER, start);
+    nsAutoCString key;
+    if (comma == kNotFound)
+    {
+      key = Substring(keys, start);
+      start = keys.Length();
+    }
+    else
+    {
+      key = Substring(keys, start, comma - start);
+      start = comma + 1;
+    }
+    key.CompressWhitespace();
+    if (key.IsEmpty())
+    {
+      continue;
+    }
+
+    for (uint32_t i = 0; i < m_accounts.Length(); i++)
+    {
+      if (seen[i])
+      {
+        continue;
+      }
+      nsAutoCString existingKey;
+      m_accounts[i]->GetKey(existingKey);
+      if (existingKey.Equals(key))
+      {
+        newAccounts.AppendElement(m_accounts[i]);
+        seen[i] = true;
+        break;
+      }
+    }
+  }
+
+  // Preserve any accounts not listed in aAccountKeys (e.g., hidden/IM accounts).
+  for (uint32_t i = 0; i < m_accounts.Length(); i++)
+  {
+    if (!seen[i])
+    {
+      newAccounts.AppendElement(m_accounts[i]);
+    }
+  }
+
+  m_accounts.SwapElements(newAccounts);
+  rv = OutputAccountsPref();
+  NS_ENSURE_SUCCESS(rv, rv);
+
+  m_prefs->SetBoolPref("mail.accountmanager.accounts.ordered", true);
+
+  nsCOMPtr<nsIObserverService> obs = mozilla::services::GetObserverService();
+  if (obs)
+  {
+    obs->NotifyObservers(nullptr, "mail-accounts-reordered", nullptr);
+  }
+
+  return NS_OK;
+}
+
 /**
  * Get the default account. If no default account, return null.
  */
@@ -1615,15 +1692,21 @@ nsMsgAccountManager::CleanupOnExit()
         folder = do_QueryInterface(root);
         if (folder)
         {
-          nsCString passwd;
-          bool serverRequiresPasswordForAuthentication = true;
           bool isImap = type.EqualsLiteral("imap");
+          bool supportsImapCleanup = isImap;
           if (isImap)
           {
+            bool serverRequiresPasswordForAuthentication = true;
+            nsCString password;
+            int32_t authMethod = 0;
             server->GetServerRequiresPasswordForBiff(&serverRequiresPasswordForAuthentication);
-            server->GetPassword(passwd);
+            server->GetPassword(password);
+            server->GetAuthMethod(&authMethod);
+            supportsImapCleanup = (!serverRequiresPasswordForAuthentication ||
+                                   !password.IsEmpty() ||
+                                   authMethod == nsMsgAuthMethod::OAuth2);
           }
-          if (!isImap || (isImap && (!serverRequiresPasswordForAuthentication || !passwd.IsEmpty())))
+          if (!isImap || supportsImapCleanup)
           {
             nsCOMPtr<nsIUrlListener> urlListener;
             nsCOMPtr<nsIMsgAccountManager> accountManager =

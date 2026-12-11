@@ -85,13 +85,20 @@ function verifyConfig(config, alter, msgWindow, successCallback, errorCallback)
         config.oauthSettings = {};
       if (!config.oauthSettings.issuer || !config.oauthSettings.scope) {
         // lookup issuer or scope from hostname
-        let hostname = (config.incoming.auth == Ci.nsMsgAuthMethod.OAuth2) ?
+        let isIncoming = config.incoming.auth == Ci.nsMsgAuthMethod.OAuth2;
+        let hostname = isIncoming ?
                        config.incoming.hostname : config.outgoing.hostname;
-        let hostDetails = OAuth2Providers.getHostnameDetails(hostname);
-        if (hostDetails)
-          [config.oauthSettings.issuer, config.oauthSettings.scope] = hostDetails;
-        if (!config.oauthSettings.issuer || !config.oauthSettings.scope)
+        let type = isIncoming ? config.incoming.type : "smtp";
+        let username = isIncoming ?
+                       config.incoming.username : config.outgoing.username;
+        let hostDetails = OAuth2Providers.getHostnameDetails(hostname, type, username);
+        if (hostDetails) {
+          config.oauthSettings.issuer = hostDetails.issuer;
+          config.oauthSettings.scope = hostDetails.allScopes;
+        }
+        if (!config.oauthSettings.issuer || !config.oauthSettings.scope) {
           throw "Could not get issuer for oauth2 authentication";
+        }
       }
       gEmailWizardLogger.info("Saving oauth parameters for issuer " +
                                config.oauthSettings.issuer);

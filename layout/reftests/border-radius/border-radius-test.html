@@ -1,0 +1,68 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Large border-radius test</title>
+
+<style>
+  body {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    font-family: sans-serif;
+    font-size: 12px;
+  }
+  .case {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+  }
+  .target {
+    width: 200px;
+    height: 100px;
+    background: steelblue;
+  }
+  /* Valid huge values — all should render as a clean pill (50px radius) */
+  .nscoord-max   { border-radius: 17895697px; }
+  .nscoord-over  { border-radius: 17895698px; }
+  .int32-max     { border-radius: 2147483647px; }
+  .flt-max       { border-radius: 3.40282e38px; }
+  .flt-overflow  { border-radius: 1e39px; }
+  .dbl-overflow  { border-radius: 1e309px; }
+  .huge-em       { border-radius: 1e20em; }
+  .huge-pct      { border-radius: 1e20%; }
+  .calc-mix      { border-radius: calc(17895697px + 100%); }
+  .calc-overflow { border-radius: calc(1e38px + 1e38px); }
+  .calc-inf      { border-radius: calc(infinity * 1px); }
+  .elliptical    { border-radius: 17895697px / 17895697px; }
+  .asymmetric    { border-radius: 17895697px 10px; }
+
+  /* Rejected / clamped-to-zero — should render as sharp rectangle */
+  .neg-literal   { border-radius: -100px; }
+  .neg-calc      { border-radius: calc(-100px); }
+</style>
+
+<div class="case"><div class="target nscoord-max"></div><span>17895697px (nscoord_MAX)</span></div>
+<div class="case"><div class="target nscoord-over"></div><span>17895698px (nscoord_MAX+1)</span></div>
+<div class="case"><div class="target int32-max"></div><span>2147483647px (INT32_MAX)</span></div>
+<div class="case"><div class="target flt-max"></div><span>3.40282e38px (FLT_MAX)</span></div>
+<div class="case"><div class="target flt-overflow"></div><span>1e39px (float overflow)</span></div>
+<div class="case"><div class="target dbl-overflow"></div><span>1e309px (double overflow)</span></div>
+<div class="case"><div class="target huge-em"></div><span>1e20em</span></div>
+<div class="case"><div class="target huge-pct"></div><span>1e20%</span></div>
+<div class="case"><div class="target calc-mix"></div><span>calc(17895697px + 100%)</span></div>
+<div class="case"><div class="target calc-overflow"></div><span>calc(1e38px + 1e38px)</span></div>
+<div class="case"><div class="target calc-inf"></div><span>calc(infinity * 1px)</span></div>
+<div class="case"><div class="target elliptical"></div><span>17895697px / 17895697px</span></div>
+<div class="case"><div class="target asymmetric"></div><span>17895697px 10px</span></div>
+<div class="case"><div class="target neg-literal"></div><span>-100px (rejected)</span></div>
+<div class="case"><div class="target neg-calc"></div><span>calc(-100px) (clamped 0)</span></div>
+
+<script>
+  for (const el of document.querySelectorAll(".case")) {
+    const target = el.querySelector(".target");
+    const cs = getComputedStyle(target);
+    const out = document.createElement("code");
+    out.textContent = cs.borderRadius || (cs.borderTopLeftRadius + " / " + cs.borderTopRightRadius);
+    el.appendChild(out);
+  }
+</script>

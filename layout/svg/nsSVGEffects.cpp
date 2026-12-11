@@ -912,9 +912,10 @@ nsSVGEffects::GetBaseURLForLocalRef(nsIContent* content, nsIURI* aDocURI)
         if (binding) {
           originalURI = binding->GetSourceDocURI();
         } else {
-          MOZ_ASSERT(content->IsInNativeAnonymousSubtree(),
+          MOZ_ASSERT(content->IsInNativeAnonymousSubtree() ||
+                     content->IsInShadowTree(),
                      "an non-native anonymous tree which is not from "
-                     "an XBL binding?");
+                     "an XBL binding or shadow root?");
         }
       }
 

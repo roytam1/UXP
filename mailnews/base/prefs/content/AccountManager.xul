@@ -32,7 +32,12 @@
         <treecols>
           <treecol id="AccountCol" flex="1" primary="true" hideheader="true"/>
         </treecols>
-        <treechildren id="account-tree-children"/>
+        <treechildren id="account-tree-children"
+                      ondragstart="gAccountTreeDragDrop.onDragStart(event);"
+                      ondragover="gAccountTreeDragDrop.onDragOver(event);"
+                      ondragleave="gAccountTreeDragDrop.onDragLeave(event);"
+                      ondrop="gAccountTreeDragDrop.onDrop(event);"
+                      ondragend="gAccountTreeDragDrop.onDragEnd(event);"/>
       </tree>
 
 #if defined(MOZ_THUNDERBIRD) && defined(HYPE_ICEDOVE)
@@ -67,6 +72,15 @@
                     accesskey="&removeButton.accesskey;"
                     prefstring="mail.disable_button.delete_account"
                     oncommand="onRemoveAccount(event); event.stopPropagation();"/>
+          <menuseparator id="accountActionsDropdownSep2"/>
+          <menuitem id="accountActionsDropdownMoveUp"
+                    label="&moveUpButton.label;"
+                    accesskey="&moveUpButton.accesskey;"
+                    oncommand="gAccountTreeDragDrop.moveSelectedAccount(-1); event.stopPropagation();"/>
+         <menuitem id="accountActionsDropdownMoveDown"
+                    label="&moveDownButton.label;"
+                    accesskey="&moveDownButton.accesskey;"
+                    oncommand="gAccountTreeDragDrop.moveSelectedAccount(1); event.stopPropagation();"/>
         </menupopup>
       </button>
 #else

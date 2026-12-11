@@ -273,7 +273,8 @@ Assembler::bind(RepatchLabel* label)
     }
     int branchOffset = label->offset();
     Instruction* inst = getInstructionAt(BufferOffset(branchOffset));
-    inst->SetImmPCOffsetTarget(inst + nextOffset().getOffset() - branchOffset);
+    ptrdiff_t distance = nextOffset().getOffset() - branchOffset;
+    inst->SetImmPCOffsetTarget(inst->InstructionAtOffset(distance));
 }
 
 void
@@ -342,7 +343,41 @@ Assembler::addPatchableJump(BufferOffset src, Relocation::Kind reloc)
 void
 PatchJump(CodeLocationJump& jump_, CodeLocationLabel label, ReprotectCode reprotect)
 {
-    MOZ_CRASH("PatchJump");
+    Instruction* load = reinterpret_cast<Instruction*>(jump_.raw());
+    Instruction* branch = const_cast<Instruction*>(load->NextInstruction()->skipPool());
+    Instruction* target = reinterpret_cast<Instruction*>(label.raw());
+    MOZ_ASSERT(load->IsLDR());
+
+    if (branch->IsUncondB() && branch->IsTargetReachable(target)) {
+        MaybeAutoWritableJitCode writable(branch, vixl::kInstructionSize, reprotect);
+        branch->SetImmPCOffsetTarget(target);
+        AutoFlushICache::flush(uintptr_t(branch), vixl::kInstructionSize);
+        return;
+    }
+
+    // The literal holds the full address when the direct branch cannot reach.
+    // Once the indirect branch has been installed, only the literal changes.
+    auto slot = load->LiteralAddress<const Instruction**>();
+    {
+        MaybeAutoWritableJitCode writable(slot, sizeof(*slot), reprotect);
+        *slot = target;
+    }
+    if (branch->IsUncondB()) {
+        MaybeAutoWritableJitCode writable(branch, vixl::kInstructionSize, reprotect);
+        vixl::Assembler::br(branch, ARMRegister::XRegFromCode(load->Rt()));
+        AutoFlushICache::flush(uintptr_t(branch), vixl::kInstructionSize);
+    }
+}
+
+void
+Assembler::PatchWrite_NearCall(CodeLocationLabel start, CodeLocationLabel toCall)
+{
+    auto* inst = reinterpret_cast<Instruction*>(start.raw());
+    ptrdiff_t distance = toCall.raw() - start.raw();
+    MOZ_RELEASE_ASSERT(distance % vixl::kInstructionSize == 0);
+    MOZ_RELEASE_ASSERT(vixl::is_int26(distance / vixl::kInstructionSize));
+    bl(inst, distance / vixl::kInstructionSize);
+    AutoFlushICache::flush(uintptr_t(inst), vixl::kInstructionSize);
 }
 
 void

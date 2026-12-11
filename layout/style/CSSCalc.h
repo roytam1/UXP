@@ -7,6 +7,8 @@
 #include "nsCSSValue.h"
 #include "nsStyleCoord.h"
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <math.h>
 
 namespace mozilla {
@@ -133,6 +135,50 @@ ComputeCalc(const typename CalcOps::input_type& aValue, CalcOps &aOps)
       typename CalcOps::result_type max = ComputeCalc(arr->Item(2), aOps);
       return aOps.MergeClamp(min, center, max);
     }
+    case eCSSUnit_Calc_Abs: {
+      typename CalcOps::input_array_type *arr = aValue.GetArrayValue();
+      MOZ_ASSERT(arr->Count() == 1, "unexpected length");
+      return aOps.MergeAbs(ComputeCalc(arr->Item(0), aOps));
+    }
+    case eCSSUnit_Calc_Sign: {
+      typename CalcOps::input_array_type *arr = aValue.GetArrayValue();
+      MOZ_ASSERT(arr->Count() == 1, "unexpected length");
+      return aOps.MergeSign(ComputeCalc(arr->Item(0), aOps));
+    }
+    case eCSSUnit_Calc_Round_Nearest:
+    case eCSSUnit_Calc_Round_Up:
+    case eCSSUnit_Calc_Round_Down:
+    case eCSSUnit_Calc_Round_ToZero: {
+      typename CalcOps::input_array_type *arr = aValue.GetArrayValue();
+      MOZ_ASSERT(arr->Count() == 2, "unexpected length");
+      typename CalcOps::result_type a = ComputeCalc(arr->Item(0), aOps);
+      typename CalcOps::result_type b = ComputeCalc(arr->Item(1), aOps);
+      return aOps.MergeRound(CalcOps::GetUnit(aValue), a, b);
+    }
+    case eCSSUnit_Calc_Mod:
+    case eCSSUnit_Calc_Rem: {
+      typename CalcOps::input_array_type *arr = aValue.GetArrayValue();
+      MOZ_ASSERT(arr->Count() == 2, "unexpected length");
+      typename CalcOps::result_type a = ComputeCalc(arr->Item(0), aOps);
+      typename CalcOps::result_type b = ComputeCalc(arr->Item(1), aOps);
+      return aOps.MergeModRem(CalcOps::GetUnit(aValue), a, b);
+    }
+    case eCSSUnit_Calc_Hypot: {
+      typename CalcOps::input_array_type *arr = aValue.GetArrayValue();
+      MOZ_ASSERT(arr->Count() >= 1, "unexpected length");
+      AutoTArray<typename CalcOps::result_type, 4> values;
+      for (uint32_t i = 0; i < arr->Count(); ++i) {
+        values.AppendElement(ComputeCalc(arr->Item(i), aOps));
+      }
+      return aOps.MergeHypot(values);
+    }
+    case eCSSUnit_Calc_Atan2: {
+      typename CalcOps::input_array_type *arr = aValue.GetArrayValue();
+      MOZ_ASSERT(arr->Count() == 2, "unexpected length");
+      typename CalcOps::result_type y = ComputeCalc(arr->Item(0), aOps);
+      typename CalcOps::result_type x = ComputeCalc(arr->Item(1), aOps);
+      return aOps.MergeAtan2(y, x);
+    }
     default: {
       return aOps.ComputeLeafValue(aValue);
     }
@@ -214,6 +260,72 @@ struct BasicCoordCalcOps
   {
     return std::max(aMin, std::min(aCenter, aMax));
   }
+
+  result_type
+  MergeAbs(result_type aValue)
+  {
+    return aValue < 0 ? -aValue : aValue;
+  }
+
+  result_type
+  MergeSign(result_type aValue)
+  {
+    return aValue > 0 ? 1 : (aValue < 0 ? -1 : 0);
+  }
+
+  result_type
+  MergeRound(nsCSSUnit aCalcFunction, result_type aA, result_type aB)
+  {
+    if (aB == 0) {
+      return 0;
+    }
+    double step = std::abs(double(aB));
+    double q = double(aA) / step;
+    double r;
+    if (aCalcFunction == eCSSUnit_Calc_Round_Up) {
+      r = std::ceil(q) * step;
+    } else if (aCalcFunction == eCSSUnit_Calc_Round_Down) {
+      r = std::floor(q) * step;
+    } else if (aCalcFunction == eCSSUnit_Calc_Round_ToZero) {
+      r = std::trunc(q) * step;
+    } else {
+      r = std::floor(q + 0.5) * step;
+    }
+    return NSToCoordRoundWithClamp(float(r));
+  }
+
+  result_type
+  MergeModRem(nsCSSUnit aCalcFunction, result_type aA, result_type aB)
+  {
+    if (aB == 0) {
+      return 0;
+    }
+    double a = double(aA);
+    double b = double(aB);
+    double r = (aCalcFunction == eCSSUnit_Calc_Mod)
+                 ? (a - std::floor(a / b) * b)
+                 : std::fmod(a, b);
+    return NSToCoordRoundWithClamp(float(r));
+  }
+
+  template <typename ArrayT>
+  result_type
+  MergeHypot(const ArrayT& aValues)
+  {
+    double sumSq = 0.0;
+    for (uint32_t i = 0; i < aValues.Length(); ++i) {
+      double v = double(aValues[i]);
+      sumSq += v * v;
+    }
+    return NSToCoordRoundWithClamp(float(std::sqrt(sumSq)));
+  }
+
+  result_type
+  MergeAtan2(result_type aY, result_type aX)
+  {
+    return NSToCoordRoundWithClamp(
+      float(std::atan2(double(aY), double(aX)) * (180.0 / M_PI)));
+  }
 };
 
 struct BasicFloatCalcOps
@@ -267,7 +379,117 @@ struct BasicFloatCalcOps
   result_type
   MergeClamp(result_type aMin, result_type aCenter, result_type aMax)
   {
+    if (std::isnan(aMin) || std::isnan(aCenter) || std::isnan(aMax)) {
+      return std::numeric_limits<float>::quiet_NaN();
+    }
     return std::max(aMin, std::min(aCenter, aMax));
+  }
+
+  result_type
+  MergeAbs(result_type aValue)
+  {
+    return std::abs(aValue);
+  }
+
+  result_type
+  MergeSign(result_type aValue)
+  {
+    if (std::isnan(aValue)) {
+      return aValue;
+    }
+    if (aValue == 0.0f) {
+      return aValue;
+    }
+    return aValue > 0.0f ? 1.0f : -1.0f;
+  }
+
+  result_type
+  MergeRound(nsCSSUnit aCalcFunction, result_type aA, result_type aB)
+  {
+    if (std::isnan(aA) || std::isnan(aB) || aB == 0.0f ||
+        (std::isinf(aA) && std::isinf(aB))) {
+      return std::numeric_limits<float>::quiet_NaN();
+    }
+    if (std::isinf(aA)) {
+      return aA;
+    }
+    if (std::isinf(aB)) {
+      bool neg = std::signbit(aA);
+      if (aCalcFunction == eCSSUnit_Calc_Round_Up) {
+        if (aA > 0.0f) {
+          return std::numeric_limits<float>::infinity();
+        }
+        return neg ? -0.0f : 0.0f;
+      }
+      if (aCalcFunction == eCSSUnit_Calc_Round_Down) {
+        if (aA < 0.0f) {
+          return -std::numeric_limits<float>::infinity();
+        }
+        return neg ? -0.0f : 0.0f;
+      }
+      return neg ? -0.0f : 0.0f;
+    }
+    double step = std::abs(double(aB));
+    double q = double(aA) / step;
+    double r;
+    if (aCalcFunction == eCSSUnit_Calc_Round_Up) {
+      r = std::ceil(q) * step;
+    } else if (aCalcFunction == eCSSUnit_Calc_Round_Down) {
+      r = std::floor(q) * step;
+    } else if (aCalcFunction == eCSSUnit_Calc_Round_ToZero) {
+      r = std::trunc(q) * step;
+    } else {
+      r = std::floor(q + 0.5) * step;
+    }
+    return float(r);
+  }
+
+  result_type
+  MergeModRem(nsCSSUnit aCalcFunction, result_type aA, result_type aB)
+  {
+    if (std::isnan(aA) || std::isnan(aB) || aB == 0.0f || std::isinf(aA)) {
+      return std::numeric_limits<float>::quiet_NaN();
+    }
+    if (std::isinf(aB)) {
+      if (aCalcFunction == eCSSUnit_Calc_Mod &&
+          (std::signbit(aA) != std::signbit(aB))) {
+        return std::numeric_limits<float>::quiet_NaN();
+      }
+      return aA;
+    }
+    double a = double(aA);
+    double b = double(aB);
+    double r = (aCalcFunction == eCSSUnit_Calc_Mod)
+                 ? (a - std::floor(a / b) * b)
+                 : std::fmod(a, b);
+    return float(r);
+  }
+
+  template <typename ArrayT>
+  result_type
+  MergeHypot(const ArrayT& aValues)
+  {
+    double sumSq = 0.0;
+    for (uint32_t i = 0; i < aValues.Length(); ++i) {
+      if (std::isnan(aValues[i])) {
+        return std::numeric_limits<float>::quiet_NaN();
+      }
+      if (std::isinf(aValues[i])) {
+        return std::numeric_limits<float>::infinity();
+      }
+      double v = double(aValues[i]);
+      sumSq += v * v;
+    }
+    return float(std::sqrt(sumSq));
+  }
+
+  result_type
+  MergeAtan2(result_type aY, result_type aX)
+  {
+    if (std::isnan(aY) || std::isnan(aX)) {
+      return std::numeric_limits<float>::quiet_NaN();
+    }
+    return float(std::atan2(double(aY), double(aX)) * (180.0 / M_PI));
   }
 };
 
@@ -283,6 +505,27 @@ struct NumbersAlreadyNormalizedOps : public CSSValueInputCalcOps
     return aValue.GetFloatValue();
   }
 };
+
+static inline bool
+IsCalcAdditiveUnit(nsCSSUnit aUnit)
+{
+  return aUnit == eCSSUnit_Calc_Plus ||
+         aUnit == eCSSUnit_Calc_Minus;
+}
+
+static inline bool
+IsCalcMultiplicativeUnit(nsCSSUnit aUnit)
+{
+  return aUnit == eCSSUnit_Calc_Times_L ||
+         aUnit == eCSSUnit_Calc_Times_R ||
+         aUnit == eCSSUnit_Calc_Divided;
+}
+
+static inline bool
+IsCalcMathFunctionUnit(nsCSSUnit aUnit)
+{
+  return aUnit >= eCSSUnit_Calc_Min && aUnit <= eCSSUnit_Calc_Atan2;
+}
 
 /**
  * SerializeCalc appends the serialization of aValue to a string.
@@ -323,9 +566,7 @@ SerializeCalc(const typename CalcOps::input_type& aValue, CalcOps &aOps)
     const typename CalcOps::input_array_type *array = aValue.GetArrayValue();
     MOZ_ASSERT(array->Count() == 1, "unexpected length");
     nsCSSUnit childUnit = CalcOps::GetUnit(array->Item(0));
-    if (childUnit == eCSSUnit_Calc_Min ||
-        childUnit == eCSSUnit_Calc_Max ||
-        childUnit == eCSSUnit_Calc_Clamp) {
+    if (IsCalcMathFunctionUnit(childUnit)) {
       SerializeCalcInternal(array->Item(0), aOps);
       return;
     }
@@ -340,29 +581,6 @@ SerializeCalc(const typename CalcOps::input_type& aValue, CalcOps &aOps)
     SerializeCalcInternal(aValue, aOps);
   }
   aOps.Append(")");
-}
-
-static inline bool
-IsCalcAdditiveUnit(nsCSSUnit aUnit)
-{
-  return aUnit == eCSSUnit_Calc_Plus ||
-         aUnit == eCSSUnit_Calc_Minus;
-}
-
-static inline bool
-IsCalcMultiplicativeUnit(nsCSSUnit aUnit)
-{
-  return aUnit == eCSSUnit_Calc_Times_L ||
-         aUnit == eCSSUnit_Calc_Times_R ||
-         aUnit == eCSSUnit_Calc_Divided;
-}
-
-static inline bool
-IsCalcMinMaxClampUnit(nsCSSUnit aUnit)
-{
-  return aUnit == eCSSUnit_Calc_Min ||
-         aUnit == eCSSUnit_Calc_Max ||
-         aUnit == eCSSUnit_Calc_Clamp;
 }
 
 // Serialize a non-toplevel value in a calc() tree.  See big comment
@@ -423,20 +641,35 @@ SerializeCalcInternal(const typename CalcOps::input_type& aValue, CalcOps &aOps)
     if (needParens) {
       aOps.Append(")");
     }
-  } else if (IsCalcMinMaxClampUnit(unit)) {
+  } else if (IsCalcMathFunctionUnit(unit)) {
     const typename CalcOps::input_array_type *array = aValue.GetArrayValue();
-    MOZ_ASSERT(unit != eCSSUnit_Calc_Clamp || array->Count() == 3,
-               "unexpected length");
-    MOZ_ASSERT(unit == eCSSUnit_Calc_Clamp || array->Count() >= 1,
-               "unexpected length");
-
     if (unit == eCSSUnit_Calc_Min) {
       aOps.Append("min(");
     } else if (unit == eCSSUnit_Calc_Max) {
       aOps.Append("max(");
-    } else {
-      MOZ_ASSERT(unit == eCSSUnit_Calc_Clamp, "unexpected unit");
+    } else if (unit == eCSSUnit_Calc_Clamp) {
       aOps.Append("clamp(");
+    } else if (unit == eCSSUnit_Calc_Abs) {
+      aOps.Append("abs(");
+    } else if (unit == eCSSUnit_Calc_Sign) {
+      aOps.Append("sign(");
+    } else if (unit == eCSSUnit_Calc_Round_Nearest) {
+      aOps.Append("round(");
+    } else if (unit == eCSSUnit_Calc_Round_Up) {
+      aOps.Append("round(up, ");
+    } else if (unit == eCSSUnit_Calc_Round_Down) {
+      aOps.Append("round(down, ");
+    } else if (unit == eCSSUnit_Calc_Round_ToZero) {
+      aOps.Append("round(to-zero, ");
+    } else if (unit == eCSSUnit_Calc_Mod) {
+      aOps.Append("mod(");
+    } else if (unit == eCSSUnit_Calc_Rem) {
+      aOps.Append("rem(");
+    } else if (unit == eCSSUnit_Calc_Hypot) {
+      aOps.Append("hypot(");
+    } else {
+      MOZ_ASSERT(unit == eCSSUnit_Calc_Atan2, "unexpected unit");
+      aOps.Append("atan2(");
     }
 
     for (uint32_t i = 0; i < array->Count(); ++i) {

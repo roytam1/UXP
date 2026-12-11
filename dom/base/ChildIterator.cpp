@@ -120,9 +120,15 @@ ExplicitChildIterator::GetNextChild()
 }
 
 void
-FlattenedChildIterator::Init(bool aIgnoreXBL)
+FlattenedChildIterator::Init(bool aExplicitChildrenOnly)
 {
-  if (aIgnoreXBL) {
+  if (aExplicitChildrenOnly) {
+    return;
+  }
+
+  if (ShadowRoot* shadowRoot = mParent->GetShadowRoot()) {
+    mParent = shadowRoot;
+    mUsesFlattenedTree = true;
     return;
   }
 
@@ -133,20 +139,21 @@ FlattenedChildIterator::Init(bool aIgnoreXBL)
     nsIContent* anon = binding->GetAnonymousContent();
     if (anon) {
       mParent = anon;
-      mXBLInvolved = true;
+      mUsesFlattenedTree = true;
     }
   }
 
-  // We set mXBLInvolved to true if either:
+  // We set mUsesFlattenedTree to true if:
+  // - The node we're iterating has a ShadowRoot attached to it.
   // - The node we're iterating has a binding with content attached to it.
   // - The node is generated XBL content and has an <xbl:children> child.
-  if (!mXBLInvolved && mParent->GetBindingParent()) {
+  if (!mUsesFlattenedTree && mParent->GetBindingParent()) {
     for (nsIContent* child = mParent->GetFirstChild();
          child;
          child = child->GetNextSibling()) {
       if (child->NodeInfo()->Equals(nsGkAtoms::children, kNameSpaceID_XBL)) {
         MOZ_ASSERT(child->GetBindingParent());
-        mXBLInvolved = true;
+        mUsesFlattenedTree = true;
         break;
       }
     }
@@ -512,6 +519,11 @@ StyleChildrenIterator::IsNeeded(const Element* aElement)
   // If the node is in an anonymous subtree, we conservatively return true to
   // handle insertion points.
   if (aElement->IsInAnonymousSubtree()) {
+    return true;
+  }
+
+  // If the node has a ShadowRoot return true.
+  if (aElement->GetShadowRoot()) {
     return true;
   }
 

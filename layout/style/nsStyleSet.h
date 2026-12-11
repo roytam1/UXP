@@ -21,6 +21,7 @@
 
 #include "nsIStyleRuleProcessor.h"
 #include "nsBindingManager.h"
+#include "mozilla/ShadowStyleManager.h"
 #include "nsRuleNode.h"
 #include "nsTArray.h"
 #include "nsCOMArray.h"
@@ -41,6 +42,40 @@ namespace mozilla {
 class CSSStyleSheet;
 class EventStates;
 enum class CSSPseudoElementType : uint8_t;
+} // namespace mozilla
+
+class nsStyleSet;
+
+namespace mozilla {
+
+struct OriginRuleState
+{
+  nsRuleNode* mLastRN = nullptr;
+  AutoTArray<nsRuleNode*, 4> mLastRNs;
+  AutoTArray<bool, 4> mHaveImportant;
+  bool mHaveAnyImportant = false;
+
+  void Track(nsRuleWalker* aRuleWalker);
+  void FileRules(nsCOMPtr<nsIStyleRuleProcessor> aParentProcessor,
+                 nsIStyleRuleProcessor::EnumFunc aCollectorFunc,
+                 RuleProcessorData* aData,
+                 nsRuleWalker* aRuleWalker,
+                 mozilla::SheetType aLevel,
+                 bool aSkipOrigin,
+                 bool aAllowChildProcessors = true);
+  void FileScopedRules(
+    const nsTArray<nsCOMPtr<nsIStyleRuleProcessor>>& aScopedProcessors,
+    nsIStyleRuleProcessor::EnumFunc aCollectorFunc,
+    RuleProcessorData* aData,
+    nsRuleWalker* aRuleWalker,
+    bool aSkipOrigin);
+  void AddImportant(nsStyleSet* aStyleSet,
+                    mozilla::SheetType aLevel,
+                    nsRuleNode* aPrevOriginRN,
+                    nsRuleWalker* aRuleWalker,
+                    bool aSetLayerIndex = true) const;
+};
+
 } // namespace mozilla
 
 class nsEmptyStyleRule final : public nsIStyleRule
@@ -97,6 +132,8 @@ public:
 
 class nsStyleSet final
 {
+  friend struct mozilla::OriginRuleState;
+
  public:
   nsStyleSet();
   ~nsStyleSet();
@@ -327,6 +364,11 @@ class nsStyleSet final
     mBindingManager = aBindingManager;
   }
 
+  void SetShadowStyleManager(mozilla::ShadowStyleManager* aShadowStyleManager)
+  {
+    mShadowStyleManager = aShadowStyleManager;
+  }
+
   // APIs to manipulate the style sheet lists.  The sheets in each
   // list are stored with the most significant sheet last.
   nsresult AppendStyleSheet(mozilla::SheetType aType,
@@ -355,6 +397,7 @@ class nsStyleSet final
   }
 
   void AppendAllXBLStyleSheets(nsTArray<mozilla::CSSStyleSheet*>& aArray) const;
+  void AppendAllShadowStyleSheets(nsTArray<mozilla::CSSStyleSheet*>& aArray) const;
 
   nsresult RemoveDocStyleSheet(mozilla::CSSStyleSheet* aSheet);
   nsresult AddDocStyleSheet(mozilla::CSSStyleSheet* aSheet,
@@ -488,7 +531,7 @@ private:
   // of the rules and break out if the enumeration is halted.
   void WalkRuleProcessors(nsIStyleRuleProcessor::EnumFunc aFunc,
                           ElementDependentRuleProcessorData* aData,
-                          bool aWalkAllXBLStylesheets);
+                          bool aWalkAllXBLAndShadowStylesheets);
 
   // Helper for ResolveStyleWithReplacement
   // aPseudoElement must follow the same rules as for
@@ -527,6 +570,7 @@ private:
   nsTArray<nsCOMPtr<nsIStyleRuleProcessor> > mScopedDocSheetRuleProcessors;
 
   RefPtr<nsBindingManager> mBindingManager;
+  RefPtr<mozilla::ShadowStyleManager> mShadowStyleManager;
 
   RefPtr<nsRuleNode> mRuleTree; // This is the root of our rule tree.  It is a
                                 // lexicographic tree of matched rules that style

@@ -9,7 +9,7 @@
 #include "prmem.h"
 #include "nsMsgSend.h"
 #include "nsIIOService.h"
-#include "nsIXULAppInfo.h"
+#include "mozilla/Preferences.h"
 #include "nsMailHeaders.h"
 #include "nsMsgI18N.h"
 #include "nsINntpService.h"
@@ -357,22 +357,11 @@ nsresult mime_generate_headers(nsIMsgCompFields *fields,
     finalHeaders->SetRawHeader(HEADER_X_MOZILLA_DRAFT_INFO, draftInfo, nullptr);
   }
 
-    nsCOMPtr<nsIXULAppInfo> appInfo = do_GetService("@mozilla.org/xre/app-info;1");
-    if (appInfo) {
-      nsAutoCString userAgentString;
-      nsAutoCString userAgentName;
-      nsAutoCString userAgentVersion;
-      appInfo->GetName(userAgentName);
-      appInfo->GetVersion(userAgentVersion);
-      if (!userAgentName.IsEmpty() && !userAgentVersion.IsEmpty()) {
-        userAgentString += userAgentName;
-        userAgentString += '/';
-        userAgentString += userAgentVersion;
-      }
-
-    if (!userAgentString.IsEmpty())
-      finalHeaders->SetUnstructuredHeader("X-Mailer",
-        NS_ConvertUTF8toUTF16(userAgentString));
+  nsAutoCString userAgentString;
+  MsgGetUserAgentString(userAgentString);
+  if (!userAgentString.IsEmpty()) {
+    finalHeaders->SetUnstructuredHeader("X-Mailer",
+      NS_ConvertUTF8toUTF16(userAgentString));
   }
 
   finalHeaders->SetUnstructuredHeader("MIME-Version", NS_LITERAL_STRING("1.0"));
