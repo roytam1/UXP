@@ -75,11 +75,14 @@ PRLogModuleInfo *IMAP;
 #include "nsMsgCompressIStream.h"
 #include "nsMsgCompressOStream.h"
 #include "mozilla/Logging.h"
+#include <inttypes.h>
 #include "mozilla/Attributes.h"
 #include "nsIPrincipal.h"
 #include "nsContentSecurityManager.h"
 
 using namespace mozilla;
+
+LazyLogModule IMAPCache("IMAPCache");
 
 #define ONE_SECOND ((uint32_t)1000)    // one second
 
@@ -485,7 +488,6 @@ nsImapProtocol::nsImapProtocol() : nsMsgProtocol(nullptr),
   m_overRideUrlConnectionInfo = false;
   // m_dataOutputBuf is used by Send Data
   m_dataOutputBuf = (char *) PR_CALLOC(sizeof(char) * OUTPUT_BUFFER_SIZE);
-  m_allocatedSize = OUTPUT_BUFFER_SIZE;
 
   // used to buffer incoming data by ReadNextLine
   m_inputStreamBuffer = new nsMsgLineStreamBuffer(OUTPUT_BUFFER_SIZE, true /* allocate new lines */, false /* leave CRLFs on the returned string */);
@@ -570,7 +572,7 @@ nsImapProtocol::Initialize(nsIImapHostSessionList *aHostSessionList,
     nsresult rv = NS_NewThread(getter_AddRefs(m_iThread), this);
     if (NS_FAILED(rv))
     {
-      NS_ASSERTION(m_iThread, "Unable to create imap thread.\n");
+      NS_ASSERTION(m_iThread, "Unable to create imap thread.");
       return rv;
     }
     m_iThread->GetPRThread(&m_thread);
@@ -588,7 +590,7 @@ nsImapProtocol::~nsImapProtocol()
   PR_Free(m_dataOutputBuf);
 
   // **** We must be out of the thread main loop function
-  NS_ASSERTION(!m_imapThreadIsRunning, "Oops, thread is still running.\n");
+  NS_ASSERTION(!m_imapThreadIsRunning, "Oops, thread is still running.");
 }
 
 const nsCString&
@@ -684,11 +686,12 @@ static void SetSecurityCallbacksFromChannel(nsISocketTransport* aTrans, nsIChann
     aTrans->SetSecurityCallbacks(securityCallbacks);
 }
 
-// Setup With Url is intended to set up data which is held on a PER URL basis and not
-// a per connection basis. If you have data which is independent of the url we are currently
-// running, then you should put it in Initialize().
-// This is only ever called from the UI thread. It is called from LoadUrl, right
+// Setup With Url is intended to set up data which is held on a PER URL basis
+// and not a per connection basis. If you have data which is independent of the
+// url we are currently running, then you should put it in Initialize(). This is
+// only ever called from the UI thread. It is called from LoadImapUrl, right
 // before the url gets run - i.e., the url is next in line to run.
+// See also ReleaseUrlState(), which frees a bunch of the things set up in here.
 nsresult nsImapProtocol::SetupWithUrl(nsIURI * aURL, nsISupports* aConsumer)
 {
   nsresult rv = NS_ERROR_FAILURE;
@@ -1343,10 +1346,12 @@ nsImapProtocol::PseudoInterruptMsgLoad(nsIMsgFolder *aImapFolder, nsIMsgWindow *
         mailnewsUrl->GetFolder(getter_AddRefs(runningImapFolder));
         if (aImapFolder == runningImapFolder && msgWindow == aMsgWindow)
         {
+          MOZ_LOG(IMAPCache, LogLevel::Debug, ("PseudoInterruptMsgLoad(): Set PseudoInterrupt"));
           PseudoInterrupt(true);
           *interrupted = true;
         }
         // If we're interrupted, doom any incomplete cache entry.
+        MOZ_LOG(IMAPCache, LogLevel::Debug, ("PseudoInterruptMsgLoad(): Call DoomCacheEntry()"));
         DoomCacheEntry(mailnewsUrl);
       }
     }
@@ -1361,7 +1366,7 @@ nsImapProtocol::PseudoInterruptMsgLoad(nsIMsgFolder *aImapFolder, nsIMsgWindow *
 void
 nsImapProtocol::ImapThreadMainLoop()
 {
-  MOZ_LOG(IMAP, LogLevel::Debug, ("ImapThreadMainLoop entering [this=%x]\n", this));
+  MOZ_LOG(IMAP, LogLevel::Debug, ("ImapThreadMainLoop entering [this=%x]", this));
 
   PRIntervalTime sleepTime = kImapSleepTime;
   while (!DeathSignalReceived())
@@ -1454,7 +1459,7 @@ nsImapProtocol::ImapThreadMainLoop()
   }
   m_imapThreadIsRunning = false;
 
-  MOZ_LOG(IMAP, LogLevel::Debug, ("ImapThreadMainLoop leaving [this=%x]\n", this));
+  MOZ_LOG(IMAP, LogLevel::Debug, ("ImapThreadMainLoop leaving [this=%x]", this));
 }
 
 void nsImapProtocol::HandleIdleResponses()
@@ -1595,7 +1600,10 @@ static void DoomCacheEntry(nsIMsgMailNewsUrl *url)
     nsCOMPtr<nsICacheEntry> cacheEntry;
     url->GetMemCacheEntry(getter_AddRefs(cacheEntry));
     if (cacheEntry)
+    {
+      MOZ_LOG(IMAPCache, LogLevel::Debug, ("DoomCacheEntry(): Call AsyncDoom()"));
       cacheEntry->AsyncDoom(nullptr);
+    }
   }
 }
 
@@ -1667,7 +1675,7 @@ bool nsImapProtocol::ProcessCurrentURL()
   nsAutoCString urlSpec;
   rv = mailnewsurl->GetSpec(urlSpec);
   NS_ENSURE_SUCCESS(rv, false);
-  Log("ProcessCurrentURL", urlSpec.get(), (validUrl) ? " = currentUrl\n" : " is not valid\n");
+  Log("ProcessCurrentURL", urlSpec.get(), (validUrl) ? " = currentUrl" : " is not valid");
   if (!validUrl)
     return false;
 
@@ -1863,7 +1871,10 @@ bool nsImapProtocol::ProcessCurrentURL()
                                       rv);
      // doom the cache entry
     if (NS_FAILED(rv) && DeathSignalReceived() && m_mockChannel)
+    {
+      MOZ_LOG(IMAPCache, LogLevel::Debug, ("ProcessCurrentURL(): Call DoomCacheEntry()"));
       DoomCacheEntry(mailnewsurl);
+    }
   }
   else
   {
@@ -1902,7 +1913,7 @@ bool nsImapProtocol::ProcessCurrentURL()
                                                 NS_SUCCEEDED(GetConnectionStatus()),
                                                 copyState);
       if (NS_FAILED(rv))
-        MOZ_LOG(IMAP, LogLevel::Info, ("CopyNextStreamMessage failed:%lx\n", rv));
+        MOZ_LOG(IMAP, LogLevel::Info, ("CopyNextStreamMessage failed:%lx", rv));
 
       NS_ReleaseOnMainThread(copyState.forget());
     }
@@ -1911,7 +1922,7 @@ bool nsImapProtocol::ProcessCurrentURL()
     imapMailFolderSink = nullptr;
   }
   else
-    MOZ_LOG(IMAP, LogLevel::Info, ("null imapMailFolderSink\n"));
+    MOZ_LOG(IMAP, LogLevel::Info, ("null imapMailFolderSink"));
 
   // now try queued urls, now that we've released this connection.
   if (m_imapServerSink)
@@ -2171,11 +2182,13 @@ bool nsImapProtocol::TryToRunUrlLocally(nsIURI *aURL, nsISupports *aConsumer)
 }
 
 
-// LoadImapUrl takes a url, initializes all of our url specific data by calling SetupUrl.
-// If we don't have a connection yet, we open the connection. Finally, we signal the
-// url to run monitor to let the imap main thread loop process the current url (it is waiting
-// on this monitor). There is a contract that the imap thread has already been started b4 we
-// attempt to load a url....
+// LoadImapUrl takes a url, initializes all of our url specific data by calling
+// SetupUrl. Finally, we signal the url to run monitor to let the imap main
+// thread loop process the current url (it is waiting on this monitor). There
+// is a contract that the imap thread has already been started before we
+// attempt to load a url...
+// LoadImapUrl() is called by nsImapIncomingServer to run a queued url on a free
+// connection.
 NS_IMETHODIMP nsImapProtocol::LoadImapUrl(nsIURI * aURL, nsISupports * aConsumer)
 {
   nsresult rv;
@@ -2184,8 +2197,11 @@ NS_IMETHODIMP nsImapProtocol::LoadImapUrl(nsIURI * aURL, nsISupports * aConsumer
 #ifdef DEBUG_bienvenu
     printf("loading url %s\n", aURL->GetSpecOrDefault().get());
 #endif
-    if (TryToRunUrlLocally(aURL, aConsumer))
+    // We might be able to fulfill the request locally (e.g. fetching a message
+    // which is already stored offline).
+    if (TryToRunUrlLocally(aURL, aConsumer)) {
       return NS_OK;
+    }
     m_urlInProgress = true;
     m_imapMailFolderSink = nullptr;
     rv = SetupWithUrl(aURL, aConsumer);
@@ -2614,7 +2630,11 @@ void nsImapProtocol::ProcessSelectedStateURL()
 
             // we need to set this so we'll get the msg from the memory cache.
             if (m_imapAction == nsIImapUrl::nsImapMsgFetchPeek)
+            {
+              MOZ_LOG(IMAPCache, LogLevel::Debug,
+                ("ProcessSelectedStateURL(): Set IMAP_CONTENT_NOT_MODIFIED; action nsImapMsgFetchPeek"));
               SetContentModified(IMAP_CONTENT_NOT_MODIFIED);
+            }
 
             FetchMessage(messageIdString,
               (m_imapAction == nsIImapUrl::nsImapMsgPreview)
@@ -5067,7 +5087,7 @@ nsImapProtocol::DiscoverMailboxSpec(nsImapMailboxSpec * adoptedBoxSpec)
       break;
     case kDeleteSubFoldersInProgress:
       {
-        NS_ASSERTION(m_deletableChildren, "Oops .. null m_deletableChildren\n");
+        NS_ASSERTION(m_deletableChildren, "Oops .. null m_deletableChildren");
         m_deletableChildren->AppendElement(ToNewCString(adoptedBoxSpec->mAllocatedPathName));
         NS_IF_RELEASE(adoptedBoxSpec);
       }
@@ -5627,7 +5647,7 @@ void nsImapProtocol::InitPrefAuthMethods(int32_t authMethodPrefValue)
         NS_ASSERTION(false, "IMAP: authMethod pref invalid");
         // TODO log to error console
         MOZ_LOG(IMAP, LogLevel::Error,
-            ("IMAP: bad pref authMethod = %d\n", authMethodPrefValue));
+            ("IMAP: bad pref authMethod = %d", authMethodPrefValue));
         // fall to any
         MOZ_FALLTHROUGH;
       case nsMsgAuthMethod::anything:
@@ -5735,7 +5755,7 @@ void nsImapProtocol::ResetAuthMethods()
   m_failedAuthMethods = 0;
 }
 
-nsresult nsImapProtocol::SendDataParseIMAPandCheckForNewMail(const char *aData, const char *aCommand)
+nsresult nsImapProtocol::SendAuthData(const char *aData, const char *aCommand)
 {
   nsresult rv;
   bool isResend = false;
@@ -5931,7 +5951,7 @@ nsresult nsImapProtocol::AuthLogin(const char *userName, const nsCString &passwo
       PR_snprintf(m_dataOutputBuf, OUTPUT_BUFFER_SIZE, "%s" CRLF, base64Str);
       PR_Free(base64Str);
 
-      rv = SendDataParseIMAPandCheckForNewMail(m_dataOutputBuf, currentCommand);
+      rv = SendAuthData(m_dataOutputBuf, currentCommand);
     } // if the last command succeeded
   } // if auth plain capability
   else if (flag & kHasAuthLoginCapability)
@@ -5983,7 +6003,7 @@ nsresult nsImapProtocol::AuthLogin(const char *userName, const nsCString &passwo
     command.Append(correctedPassword);
     command.Append("\"" CRLF);
 
-    rv = SendDataParseIMAPandCheckForNewMail(command.get(), nullptr);
+    rv = SendAuthData(command.get(), nullptr);
   }
 #ifdef MOZ_MAILNEWS_OAUTH2
   else if (flag & kHasXOAuth2Capability)
@@ -6009,9 +6029,8 @@ nsresult nsImapProtocol::AuthLogin(const char *userName, const nsCString &passwo
     command += " AUTHENTICATE XOAUTH2 ";
     command += base64Str;
     command += CRLF;
-    rv = SendData(command.get(), true /* suppress logging */);
-    NS_ENSURE_SUCCESS(rv, rv);
-    ParseIMAPandCheckForNewMail();
+
+    rv = SendAuthData(command.get(), nullptr);
   }
 #endif
   else if (flag & kHasAuthNoneCapability)
@@ -6401,7 +6420,7 @@ void nsImapProtocol::OnEnsureExistsFolder(const char * aSourceMailbox)
   nsIMAPNamespace *nsForMailbox = nullptr;
   m_hostSessionList->GetNamespaceForMailboxForHost(GetImapServerKey(),
                                                      aSourceMailbox, nsForMailbox);
-  // NS_ASSERTION (nsForMailbox, "Oops .. null nsForMailbox\n");
+  // NS_ASSERTION (nsForMailbox, "Oops .. null nsForMailbox");
 
   nsCString name;
 
@@ -6775,7 +6794,7 @@ bool nsImapProtocol::MailboxIsNoSelectMailbox(const char *mailboxName)
   nsIMAPNamespace *nsForMailbox = nullptr;
     m_hostSessionList->GetNamespaceForMailboxForHost(GetImapServerKey(),
                                                      mailboxName, nsForMailbox);
-  // NS_ASSERTION (nsForMailbox, "Oops .. null nsForMailbox\n");
+  // NS_ASSERTION (nsForMailbox, "Oops .. null nsForMailbox");
 
   nsCString name;
 
@@ -9249,6 +9268,18 @@ NS_IMETHODIMP nsImapMockChannel::Open2(nsIInputStream **_retval)
 NS_IMETHODIMP
 nsImapMockChannel::OnCacheEntryAvailable(nsICacheEntry *entry, bool aNew, nsIApplicationCache* aAppCache, nsresult status)
 {
+  if (MOZ_LOG_TEST(IMAPCache, LogLevel::Debug))
+  {
+    MOZ_LOG(IMAPCache, LogLevel::Debug,
+      ("OnCacheEntryAvailable(): Create/write new cache entry=%s", aNew ? "true" : "false"));
+    MOZ_LOG(IMAPCache, LogLevel::Debug,
+      ("OnCacheEntryAvailable(): Get part from entire message=%s", mTryingToReadPart ? "true" : "false"));
+    nsAutoCString key;
+    if (entry) {
+      entry->GetKey(key);
+    }
+    MOZ_LOG(IMAPCache, LogLevel::Debug, ("OnCacheEntryAvailable(): Cache entry key = |%s|", key.get()));
+  }
   nsresult rv = NS_OK;
 
   // make sure we didn't close the channel before the async call back came in...
@@ -9273,7 +9304,11 @@ nsImapMockChannel::OnCacheEntryAvailable(nsICacheEntry *entry, bool aNew, nsIApp
     // status==NS_ERROR_CACHE_KEY_NOT_FOUND can be received here and we just read
     // the data directly.
     if (NS_FAILED(status))
+    {
+      MOZ_LOG(IMAPCache, LogLevel::Debug,
+        ("OnCacheEntryAvailable(): status parameter bad, preference browser.cache.memory not enabled?"));
       break;
+    }
 
     nsCOMPtr<nsIMsgMailNewsUrl> mailnewsUrl = do_QueryInterface(m_url, &rv);
     mailnewsUrl->SetMemCacheEntry(entry);
@@ -9296,6 +9331,8 @@ nsImapMockChannel::OnCacheEntryAvailable(nsICacheEntry *entry, bool aNew, nsIApp
     //    mTryingToReadPart==true.
     if (mTryingToReadPart)
     {
+      MOZ_LOG(IMAPCache, LogLevel::Debug,
+        ("OnCacheEntryAvailable(): Trying to read part from entire message"));
       // We are here with the URI of the entire message which we know exists.
       MOZ_ASSERT(!aNew,
                  "Logic error: Trying to read part from entire message which doesn't exist");
@@ -9306,6 +9343,8 @@ nsImapMockChannel::OnCacheEntryAvailable(nsICacheEntry *entry, bool aNew, nsIApp
         rv = entry->GetMetaDataElement("ContentModified", getter_Copies(annotation));
         if (NS_FAILED(rv) || !annotation.EqualsLiteral("Not Modified"))
         {
+          MOZ_LOG(IMAPCache, LogLevel::Debug,
+            ("OnCacheEntryAvailable(): Entry is not complete and cannot be used"));
           // The cache entry is not marked "Not Modified", that means it doesn't
           // contain the entire message, so we can't use it.
           // Call OpenCacheEntry() a second time to get the part.
@@ -9322,6 +9361,7 @@ nsImapMockChannel::OnCacheEntryAvailable(nsICacheEntry *entry, bool aNew, nsIApp
 
     if (aNew)
     {
+      MOZ_LOG(IMAPCache, LogLevel::Debug, ("OnCacheEntryAvailable(): Begin cache WRITE"));
       // If we are writing, then insert a "stream listener Tee" into the flow
       // to force data into the cache and to our current channel listener.
       nsCOMPtr<nsIStreamListenerTee> tee = do_CreateInstance(NS_STREAMLISTENERTEE_CONTRACTID, &rv);
@@ -9330,7 +9370,7 @@ nsImapMockChannel::OnCacheEntryAvailable(nsICacheEntry *entry, bool aNew, nsIApp
         nsCOMPtr<nsIOutputStream> out;
         // This will fail with the cache turned off, so we need to fall through
         // to ReadFromImapConnection instead of aborting with NS_ENSURE_SUCCESS(rv,rv).
-        rv = entry->OpenOutputStream(0, getter_AddRefs(out));
+        rv = entry->OpenOutputStream(0, -1, getter_AddRefs(out));
         if (NS_SUCCEEDED(rv))
         {
           rv = tee->Init(m_channelListener, out, nullptr);
@@ -9342,6 +9382,15 @@ nsImapMockChannel::OnCacheEntryAvailable(nsICacheEntry *entry, bool aNew, nsIApp
     }
     else
     {
+      if (MOZ_LOG_TEST(IMAPCache, LogLevel::Debug))
+      {
+        int64_t size = 0;
+        rv = entry->GetDataSize(&size);
+        if (rv == NS_ERROR_IN_PROGRESS) {
+          MOZ_LOG(IMAPCache, LogLevel::Debug, ("OnCacheEntryAvailable(): Concurrent cache READ, no size available"));
+        }
+        MOZ_LOG(IMAPCache, LogLevel::Debug, ("OnCacheEntryAvailable(): Begin cache READ, size=%" PRIi64 " ", size));
+      }
       rv = ReadFromMemCache(entry);
       if (NS_SUCCEEDED(rv))
       {
@@ -9355,6 +9404,11 @@ nsImapMockChannel::OnCacheEntryAvailable(nsICacheEntry *entry, bool aNew, nsIApp
   } while (false);
 
   // If reading from the cache failed or if we are writing into the cache, default to ReadFromImapConnection.
+  if (aNew) {
+    MOZ_LOG(IMAPCache, LogLevel::Debug, ("OnCacheEntryAvailable(): Cache WRITE start successful"));
+  } else {
+    MOZ_LOG(IMAPCache, LogLevel::Debug, ("OnCacheEntryAvailable: Cache READ failed"));
+  }
   return ReadFromImapConnection();
 }
 
@@ -9372,7 +9426,11 @@ nsImapMockChannel::OnCacheEntryCheck(nsICacheEntry* entry, nsIApplicationCache* 
   int64_t size = 0;
   nsresult rv = entry->GetDataSize(&size);
   if (rv == NS_ERROR_IN_PROGRESS)
+  {
     *aResult = nsICacheEntryOpenCallback::RECHECK_AFTER_WRITE_FINISHED;
+    MOZ_LOG(IMAPCache, LogLevel::Debug,
+      ("OnCacheEntryCheck(): Attempted cache write while reading, will try again"));
+  }
 
   return NS_OK;
 }
@@ -9406,6 +9464,8 @@ nsresult nsImapMockChannel::OpenCacheEntry()
   if (storeResultsOffline)
     cacheAccess = nsICacheStorage::OPEN_READONLY;
 
+  MOZ_LOG(IMAPCache, LogLevel::Debug, ("OpenCacheEntry(): For URL = |%s|", m_url->GetSpecOrDefault().get()));
+
   // Use the uid validity as part of the cache key, so that if the uid validity
   // changes, we won't re-use the wrong cache entries.
   nsAutoCString extension;
@@ -9433,6 +9493,8 @@ nsresult nsImapMockChannel::OpenCacheEntry()
     }
   }
   nsAutoCString filenameQuery = MsgExtractQueryPart(path, "&filename=");
+  MOZ_LOG(IMAPCache, LogLevel::Debug,
+    ("OpenCacheEntry: part = |%s|, filename = |%s|", partQuery.get(), filenameQuery.get()));
 
   // Truncate path at either /; or ?
   int32_t ind = path.FindChar('?');
@@ -9446,6 +9508,7 @@ nsresult nsImapMockChannel::OpenCacheEntry()
   {
     // Not looking for a part. That's the easy part.
     newUri->SetPath(path);
+    MOZ_LOG(IMAPCache, LogLevel::Debug, ("OpenCacheEntry(): Call AsyncOpenURI() on entire message"));
     return cacheStorage->AsyncOpenURI(newUri, extension, cacheAccess, this);
   }
 
@@ -9462,6 +9525,7 @@ nsresult nsImapMockChannel::OpenCacheEntry()
 
     // Note that part extraction was already set the first time.
     newUri->SetPath(path + partQuery + filenameQuery);
+    MOZ_LOG(IMAPCache, LogLevel::Debug, ("OpenCacheEntry(): Call AsyncOpenURI() to write part (2nd try)"));
     return cacheStorage->AsyncOpenURI(newUri, extension, cacheAccess, this);
   }
 
@@ -9474,6 +9538,7 @@ nsresult nsImapMockChannel::OpenCacheEntry()
   rv = cacheStorage->Exists(newUri, extension, &exists);
   NS_ENSURE_SUCCESS(rv, rv);
   if (exists) {
+    MOZ_LOG(IMAPCache, LogLevel::Debug, ("OpenCacheEntry(): Call AsyncOpenURI() to read part from its own cache"));
     return cacheStorage->AsyncOpenURI(newUri, extension, cacheAccess, this);
   }
 
@@ -9485,6 +9550,8 @@ nsresult nsImapMockChannel::OpenCacheEntry()
   if (!exists) {
     // The entire message is not in the cache. Request the part.
     newUri->SetPath(path + partQuery + filenameQuery);
+    MOZ_LOG(IMAPCache, LogLevel::Debug,
+      ("OpenCacheEntry(): Call AsyncOpenURI() to write part (entire message cache doesn't exists)"));
     return cacheStorage->AsyncOpenURI(newUri, extension, cacheAccess, this);
   }
 
@@ -9492,6 +9559,8 @@ nsresult nsImapMockChannel::OpenCacheEntry()
   // but we don't know whether it's suitable for use. Its meta data
   // might indicate that the message is incomplete.
   mTryingToReadPart = true;
+  MOZ_LOG(IMAPCache, LogLevel::Debug,
+    ("OpenCacheEntry(): Call AsyncOpenURI() to try to read part from entire message cache"));
   return cacheStorage->AsyncOpenURI(newUri, extension, cacheAccess, this);
 }
 
@@ -9513,6 +9582,7 @@ nsresult nsImapMockChannel::ReadFromMemCache(nsICacheEntry *entry)
     if (!contentType.IsEmpty())
       SetContentType(contentType);
     shouldUseCacheEntry = true;
+    MOZ_LOG(IMAPCache, LogLevel::Debug, ("ReadFromMemCache(): Reading a part"));
   }
   else
   {
@@ -9520,6 +9590,8 @@ nsresult nsImapMockChannel::ReadFromMemCache(nsICacheEntry *entry)
     rv = entry->GetMetaDataElement("ContentModified", getter_Copies(annotation));
     if (NS_SUCCEEDED(rv) && !annotation.IsEmpty())
       shouldUseCacheEntry = annotation.EqualsLiteral("Not Modified");
+    MOZ_LOG(IMAPCache, LogLevel::Debug,
+      ("ReadFromMemCache: Reading entire message, annotation: |%s|", annotation.get()));
 
     // Compare cache entry size with message size.
     if (shouldUseCacheEntry)
@@ -9543,8 +9615,11 @@ nsresult nsImapMockChannel::ReadFromMemCache(nsICacheEntry *entry)
               messageSize != entrySize)
           {
             MOZ_LOG(IMAP, LogLevel::Warning,
-                ("ReadFromMemCache size mismatch for %s: message %d, cache %ld\n",
-                 entryKey.get(), messageSize, entrySize));
+              ("ReadFromMemCache(): Size mismatch for %s: message %" PRIu32 ", cache %" PRIi64,
+               entryKey.get(), messageSize, entrySize));
+            MOZ_LOG(IMAPCache, LogLevel::Debug,
+              ("ReadFromMemCache(): Size mismatch for %s: message %" PRIu32 ", cache %" PRIi64,
+               entryKey.get(), messageSize, entrySize));
             shouldUseCacheEntry = false;
           }
         }
@@ -9555,6 +9630,8 @@ nsresult nsImapMockChannel::ReadFromMemCache(nsICacheEntry *entry)
   /**
    * Common processing for full messages and message parts.
    */
+  MOZ_LOG(IMAPCache, LogLevel::Debug,
+    ("ReadFromMemCache(): End separate processing: shouldUseCacheEntry=%s", shouldUseCacheEntry ? "true" : "false"));
 
   // Check header of full message or part.
   if (shouldUseCacheEntry)
@@ -9580,6 +9657,9 @@ nsresult nsImapMockChannel::ReadFromMemCache(nsICacheEntry *entry)
                            !(strncmp(firstBlock, "From ", 5)));
     in->Close();
   }
+
+  MOZ_LOG(IMAPCache, LogLevel::Debug, ("ReadFromMemCache(): After header check: shouldUseCacheEntry=%s",
+    shouldUseCacheEntry ? "true" : "false"));
 
   if (shouldUseCacheEntry)
   {
@@ -9616,6 +9696,7 @@ nsresult nsImapMockChannel::ReadFromMemCache(nsICacheEntry *entry)
       nsCOMPtr<nsISupports> securityInfo;
       entry->GetSecurityInfo(getter_AddRefs(securityInfo));
       SetSecurityInfo(securityInfo);
+      MOZ_LOG(IMAPCache, LogLevel::Debug, ("ReadFromMemCache(): Cache entry accepted"));
       return NS_OK;
     } // if AsyncRead succeeded.
   } // if content is not modified
@@ -9623,9 +9704,10 @@ nsresult nsImapMockChannel::ReadFromMemCache(nsICacheEntry *entry)
   {
     // Content is modified so return an error so we try to open it the
     // old fashioned way.
+    MOZ_LOG(IMAPCache, LogLevel::Debug, ("ReadFromMemCache(): Cache entry rejected"));
     rv = NS_ERROR_FAILURE;
   }
-
+  MOZ_LOG(IMAPCache, LogLevel::Debug, ("ReadFromMemCache(): Returning %" PRIx32, static_cast<uint32_t>(rv)));
   return rv;
 }
 
@@ -10022,6 +10104,7 @@ NS_IMETHODIMP nsImapMockChannel::Cancel(nsresult status)
   if (m_url)
   {
     nsCOMPtr<nsIMsgMailNewsUrl> mailnewsUrl = do_QueryInterface(m_url);
+    MOZ_LOG(IMAPCache, LogLevel::Debug, ("Cancel(): Calling DoomCacheEntry()"));
     DoomCacheEntry(mailnewsUrl);
   }
 

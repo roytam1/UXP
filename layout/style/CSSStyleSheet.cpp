@@ -13,6 +13,7 @@
 #include "nsCSSRuleProcessor.h"
 #include "mozilla/MemoryReporting.h"
 #include "mozilla/dom/Element.h"
+#include "mozilla/dom/ShadowRoot.h"
 #include "mozilla/dom/MediaListBinding.h"
 #include "mozilla/css/NameSpaceRule.h"
 #include "mozilla/css/GroupRule.h"
@@ -219,12 +220,18 @@ EvaluateMediaQueryTypedCalcLength(nsPresContext* aPresContext,
 
     case eCSSUnit_Calc_Min:
     case eCSSUnit_Calc_Max:
-    case eCSSUnit_Calc_Clamp: {
+    case eCSSUnit_Calc_Clamp:
+    case eCSSUnit_Calc_Abs:
+    case eCSSUnit_Calc_Sign:
+    case eCSSUnit_Calc_Round_Nearest:
+    case eCSSUnit_Calc_Round_Up:
+    case eCSSUnit_Calc_Round_Down:
+    case eCSSUnit_Calc_Round_ToZero:
+    case eCSSUnit_Calc_Mod:
+    case eCSSUnit_Calc_Rem:
+    case eCSSUnit_Calc_Hypot: {
       nsCSSValue::Array* array = aValue.GetArrayValue();
-      MOZ_ASSERT(aValue.GetUnit() != eCSSUnit_Calc_Clamp ||
-                 array->Count() == 3, "unexpected length");
-      MOZ_ASSERT(aValue.GetUnit() == eCSSUnit_Calc_Clamp ||
-                 array->Count() >= 1, "unexpected length");
+      MOZ_ASSERT(array->Count() >= 1, "unexpected length");
 
       MediaQueryTypedCalcLengthResult result;
       if (!EvaluateMediaQueryTypedCalcLength(aPresContext, array->Item(0),
@@ -246,6 +253,69 @@ EvaluateMediaQueryTypedCalcLength(nsPresContext* aPresContext,
         aResult.mExponent = result.mExponent;
         aResult.mValue = std::max(result.mValue,
                                   std::min(center.mValue, max.mValue));
+        return true;
+      }
+
+      if (aValue.GetUnit() == eCSSUnit_Calc_Abs) {
+        aResult.mExponent = result.mExponent;
+        aResult.mValue = std::abs(result.mValue);
+        return true;
+      }
+
+      if (aValue.GetUnit() == eCSSUnit_Calc_Sign) {
+        aResult.mExponent = 0;
+        aResult.mValue = result.mValue > 0.0 ? 1.0 : (result.mValue < 0.0 ? -1.0 : 0.0);
+        return true;
+      }
+
+      if (aValue.GetUnit() == eCSSUnit_Calc_Round_Nearest ||
+          aValue.GetUnit() == eCSSUnit_Calc_Round_Up ||
+          aValue.GetUnit() == eCSSUnit_Calc_Round_Down ||
+          aValue.GetUnit() == eCSSUnit_Calc_Round_ToZero ||
+          aValue.GetUnit() == eCSSUnit_Calc_Mod ||
+          aValue.GetUnit() == eCSSUnit_Calc_Rem) {
+        MediaQueryTypedCalcLengthResult rhs;
+        if (!EvaluateMediaQueryTypedCalcLength(aPresContext, array->Item(1),
+                                               rhs) ||
+            result.mExponent != rhs.mExponent) {
+          return false;
+        }
+        aResult.mExponent = result.mExponent;
+        if (rhs.mValue == 0.0) {
+          aResult.mValue = std::numeric_limits<double>::quiet_NaN();
+        } else if (aValue.GetUnit() == eCSSUnit_Calc_Mod) {
+          aResult.mValue = result.mValue - std::floor(result.mValue / rhs.mValue) * rhs.mValue;
+        } else if (aValue.GetUnit() == eCSSUnit_Calc_Rem) {
+          aResult.mValue = std::fmod(result.mValue, rhs.mValue);
+        } else {
+          double step = std::abs(rhs.mValue);
+          double q = result.mValue / step;
+          if (aValue.GetUnit() == eCSSUnit_Calc_Round_Up) {
+            aResult.mValue = std::ceil(q) * step;
+          } else if (aValue.GetUnit() == eCSSUnit_Calc_Round_Down) {
+            aResult.mValue = std::floor(q) * step;
+          } else if (aValue.GetUnit() == eCSSUnit_Calc_Round_ToZero) {
+            aResult.mValue = std::trunc(q) * step;
+          } else {
+            aResult.mValue = std::floor(q + 0.5) * step;
+          }
+        }
+        return true;
+      }
+
+      if (aValue.GetUnit() == eCSSUnit_Calc_Hypot) {
+        double sumSq = result.mValue * result.mValue;
+        for (uint32_t i = 1; i < array->Count(); ++i) {
+          MediaQueryTypedCalcLengthResult item;
+          if (!EvaluateMediaQueryTypedCalcLength(aPresContext, array->Item(i),
+                                                 item) ||
+              item.mExponent != result.mExponent) {
+            return false;
+          }
+          sumSq += item.mValue * item.mValue;
+        }
+        aResult.mExponent = result.mExponent;
+        aResult.mValue = std::sqrt(sumSq);
         return true;
       }
 
@@ -1797,6 +1867,12 @@ CSSStyleSheet::DidDirty()
              "caller must have called WillDirty()");
   ClearRuleCascades();
   NotifyAdopterRuleChanged();
+  if (mOwningNode && mOwningNode->IsContent()) {
+    if (dom::ShadowRoot* shadowRoot =
+          mOwningNode->AsContent()->GetContainingShadow()) {
+      shadowRoot->StyleSheetChanged();
+    }
+  }
 }
 
 void
@@ -1854,6 +1930,121 @@ RuleHasPendingChildSheet(css::Rule *cssRule)
   return cssSheet != nullptr && !cssSheet->IsComplete();
 }
 
+static MOZ_ALWAYS_INLINE uint32_t
+ThrowDOMHierarchyRequestError(ErrorResult& aRv)
+{
+  aRv.Throw(NS_ERROR_DOM_HIERARCHY_REQUEST_ERR);
+  return 0;
+}
+
+// Check whether inserting a rule of type |aNewType| at |aIndex| preserves
+// the required stylesheet section ordering (CSS Cascade 5 §2 & §6.4.4.2):
+//   [@charset]? [@layer stmt]* [@import]* [@namespace]* [general]*
+// where [general] includes style rules, @layer blocks, @media, etc., as well
+// as any @layer statement rules that appear after @import or @namespace.
+static MOZ_ALWAYS_INLINE bool
+CanInsertRuleAt(CSSStyleSheetInner* aInner, int32_t aNewType, uint32_t aIndex)
+{
+  int32_t count = aInner->mOrderedRules.Count();
+  int32_t charsetEnd = 0;
+  if (count > 0 &&
+      aInner->mOrderedRules.SafeObjectAt(0)->GetType() == css::Rule::CHARSET_RULE) {
+    charsetEnd = 1;
+  }
+
+  // @charset is only allowed at index 0, and at most once.
+  if (aNewType == css::Rule::CHARSET_RULE) {
+    return aIndex == 0 && charsetEnd == 0;
+  }
+
+  // Nothing may be inserted before an existing @charset rule.
+  if (int32_t(aIndex) < charsetEnd) {
+    return false;
+  }
+
+  // Locate the contiguous @import and @namespace ranges, and the start of the
+  // general section (the first non-early rule).
+  int32_t firstImport = -1;
+  int32_t lastImport = -1;
+  int32_t firstNamespace = -1;
+  int32_t lastNamespace = -1;
+  int32_t firstGeneral = count;
+  bool seenImportOrNamespace = false;
+
+  for (int32_t i = charsetEnd; i < count; ++i) {
+    int32_t type = aInner->mOrderedRules.SafeObjectAt(i)->GetType();
+    if (type == css::Rule::IMPORT_RULE) {
+      if (firstImport == -1) {
+        firstImport = i;
+      }
+      lastImport = i;
+      seenImportOrNamespace = true;
+    } else if (type == css::Rule::NAMESPACE_RULE) {
+      if (firstNamespace == -1) {
+        firstNamespace = i;
+      }
+      lastNamespace = i;
+      seenImportOrNamespace = true;
+    } else if (type != css::Rule::LAYER_STATEMENT_RULE ||
+               seenImportOrNamespace) {
+      // Any non-layer-statement rule, or a @layer statement appearing after
+      // @import/@namespace, starts the general section.
+      if (firstGeneral == count) {
+        firstGeneral = i;
+      }
+    }
+  }
+
+  int32_t idx = int32_t(aIndex);
+  // Combined span [importNsStart .. importNsEnd] of all @import/@namespace rules.
+  int32_t importNsStart = (firstImport != -1) ? firstImport : firstNamespace;
+  int32_t importNsEnd = (lastNamespace != -1) ? lastNamespace : lastImport;
+
+  if (aNewType == css::Rule::IMPORT_RULE) {
+    // @import rules must stay contiguous and precede @namespace and general rules.
+    if (firstImport != -1) {
+      return idx >= firstImport && idx <= lastImport + 1;
+    }
+    if (firstNamespace != -1) {
+      // Must be immediately before @namespace so no @layer stmt sits between them.
+      return idx == firstNamespace;
+    }
+    // No @import or @namespace yet: allowed anywhere before the general section
+    // (any @layer statements after |idx| become part of the general section).
+    return idx <= firstGeneral;
+  }
+
+  if (aNewType == css::Rule::NAMESPACE_RULE) {
+    // @namespace rules must stay contiguous, follow @import, and precede general rules.
+    if (firstNamespace != -1) {
+      return idx >= firstNamespace && idx <= lastNamespace + 1;
+    }
+    if (lastImport != -1) {
+      // Must be immediately after @import so no @layer stmt sits between them.
+      return idx == lastImport + 1;
+    }
+    // No @import or @namespace yet: allowed anywhere before the general section.
+    return idx <= firstGeneral;
+  }
+
+  if (aNewType == css::Rule::LAYER_STATEMENT_RULE) {
+    // @layer statement rules are allowed before all @import/@namespace rules
+    // (early section) or after all of them (general section), but never
+    // interleaved between @import and/or @namespace rules.
+    if (importNsStart != -1 && idx > importNsStart && idx <= importNsEnd) {
+      return false;
+    }
+    return true;
+  }
+
+  // General rule (style rule, @layer block, @media, etc.): must come after
+  // all @import and @namespace rules.
+  if (importNsEnd != -1 && idx <= importNsEnd) {
+    return false;
+  }
+  return true;
+}
+
 uint32_t
 CSSStyleSheet::InsertRuleInternal(const nsAString& aRule,
                                   uint32_t aIndex,
@@ -1900,55 +2091,8 @@ CSSStyleSheet::InsertRuleInternal(const nsAString& aRule,
     return 0;
   }
 
-  // check that we're not inserting before a charset rule
-  css::Rule* nextRule = mInner->mOrderedRules.SafeObjectAt(aIndex);
-  if (nextRule) {
-    int32_t nextType = nextRule->GetType();
-    if (nextType == css::Rule::CHARSET_RULE) {
-      aRv.Throw(NS_ERROR_DOM_HIERARCHY_REQUEST_ERR);
-      return 0;
-    }
-
-    if (nextType == css::Rule::IMPORT_RULE &&
-        newType != css::Rule::CHARSET_RULE &&
-        newType != css::Rule::IMPORT_RULE) {
-      aRv.Throw(NS_ERROR_DOM_HIERARCHY_REQUEST_ERR);
-      return 0;
-    }
-
-    if (nextType == css::Rule::NAMESPACE_RULE &&
-        newType != css::Rule::CHARSET_RULE &&
-        newType != css::Rule::IMPORT_RULE &&
-        newType != css::Rule::NAMESPACE_RULE) {
-      aRv.Throw(NS_ERROR_DOM_HIERARCHY_REQUEST_ERR);
-      return 0;
-    }
-  }
-
-  if (aIndex != 0) {
-    // no inserting charset at nonzero position
-    if (newType == css::Rule::CHARSET_RULE) {
-      aRv.Throw(NS_ERROR_DOM_HIERARCHY_REQUEST_ERR);
-      return 0;
-    }
-
-    css::Rule* prevRule = mInner->mOrderedRules.SafeObjectAt(aIndex - 1);
-    int32_t prevType = prevRule->GetType();
-
-    if (newType == css::Rule::IMPORT_RULE &&
-        prevType != css::Rule::CHARSET_RULE &&
-        prevType != css::Rule::IMPORT_RULE) {
-      aRv.Throw(NS_ERROR_DOM_HIERARCHY_REQUEST_ERR);
-      return 0;
-    }
-
-    if (newType == css::Rule::NAMESPACE_RULE &&
-        prevType != css::Rule::CHARSET_RULE &&
-        prevType != css::Rule::IMPORT_RULE &&
-        prevType != css::Rule::NAMESPACE_RULE) {
-      aRv.Throw(NS_ERROR_DOM_HIERARCHY_REQUEST_ERR);
-      return 0;
-    }
+  if (!CanInsertRuleAt(mInner, newType, aIndex)) {
+    return ThrowDOMHierarchyRequestError(aRv);
   }
 
   if (!mInner->mOrderedRules.InsertObjectAt(rule, aIndex)) {

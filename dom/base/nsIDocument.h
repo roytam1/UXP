@@ -52,6 +52,10 @@ class ElementCreationOptionsOrString;
 class gfxUserFontSet;
 class imgIRequest;
 class nsAString;
+namespace mozilla {
+class ShadowStyleManager;
+} // namespace mozilla
+
 class nsBindingManager;
 class nsIDocShell;
 class nsDocShell;
@@ -359,6 +363,16 @@ public:
   ReferrerPolicyEnum GetReferrerPolicy() const
   {
     return mReferrerPolicy;
+  }
+
+  uint8_t GetMetaColorScheme() const
+  {
+    return mMetaColorScheme;
+  }
+
+  void SetMetaColorScheme(uint8_t aColorScheme)
+  {
+    mMetaColorScheme = aColorScheme;
   }
 
   /**
@@ -1479,6 +1493,8 @@ public:
   {
     return mNodeInfoManager->GetBindingManager();
   }
+
+  mozilla::ShadowStyleManager* ShadowStyleManager();
 
   /**
    * Only to be used inside Gecko, you can't really do anything with the
@@ -2913,6 +2929,7 @@ protected:
 
   bool mReferrerPolicySet;
   ReferrerPolicyEnum mReferrerPolicy;
+  uint8_t mMetaColorScheme;
 
   bool mBlockAllMixedContent;
   bool mBlockAllMixedContentPreloads;
@@ -2933,6 +2950,7 @@ protected:
   // This is a weak reference, but we hold a strong reference to mNodeInfo,
   // which in turn holds a strong reference to this mNodeInfoManager.
   nsNodeInfoManager* mNodeInfoManager;
+  RefPtr<mozilla::ShadowStyleManager> mShadowStyleManager;
   RefPtr<mozilla::css::Loader> mCSSLoader;
   RefPtr<mozilla::css::ImageLoader> mStyleImageLoader;
   RefPtr<nsHTMLStyleSheet> mAttrStyleSheet;

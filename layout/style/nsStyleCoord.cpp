@@ -138,6 +138,69 @@ ResolveCalcNode(const nsStyleCoord::CalcNode& aNode, nscoord aPercentageBasis)
                                                aPercentageBasis),
                                ResolveCalcNode(*aNode.mChildren[2],
                                                aPercentageBasis)));
+    case Type::Abs: {
+      MOZ_ASSERT(aNode.mChildren.Length() == 1, "unexpected child count");
+      nscoord val = ResolveCalcNode(*aNode.mChildren[0], aPercentageBasis);
+      return val < 0 ? -val : val;
+    }
+    case Type::Sign: {
+      MOZ_ASSERT(aNode.mChildren.Length() == 1, "unexpected child count");
+      nscoord val = ResolveCalcNode(*aNode.mChildren[0], aPercentageBasis);
+      return val > 0 ? 1 : (val < 0 ? -1 : 0);
+    }
+    case Type::RoundNearest:
+    case Type::RoundUp:
+    case Type::RoundDown:
+    case Type::RoundToZero: {
+      MOZ_ASSERT(aNode.mChildren.Length() == 2, "unexpected child count");
+      double a = double(ResolveCalcNode(*aNode.mChildren[0], aPercentageBasis));
+      double b = double(ResolveCalcNode(*aNode.mChildren[1], aPercentageBasis));
+      if (b == 0.0) {
+        return 0;
+      }
+      double step = std::abs(b);
+      double q = a / step;
+      double rounded;
+      if (aNode.mType == Type::RoundUp) {
+        rounded = std::ceil(q) * step;
+      } else if (aNode.mType == Type::RoundDown) {
+        rounded = std::floor(q) * step;
+      } else if (aNode.mType == Type::RoundToZero) {
+        rounded = std::trunc(q) * step;
+      } else {
+        rounded = std::floor(q + 0.5) * step;
+      }
+      return NSToCoordRoundWithClamp(float(rounded));
+    }
+    case Type::Mod: {
+      MOZ_ASSERT(aNode.mChildren.Length() == 2, "unexpected child count");
+      double a = double(ResolveCalcNode(*aNode.mChildren[0], aPercentageBasis));
+      double b = double(ResolveCalcNode(*aNode.mChildren[1], aPercentageBasis));
+      if (b == 0.0) {
+        return 0;
+      }
+      double r = a - std::floor(a / b) * b;
+      return NSToCoordRoundWithClamp(float(r));
+    }
+    case Type::Rem: {
+      MOZ_ASSERT(aNode.mChildren.Length() == 2, "unexpected child count");
+      double a = double(ResolveCalcNode(*aNode.mChildren[0], aPercentageBasis));
+      double b = double(ResolveCalcNode(*aNode.mChildren[1], aPercentageBasis));
+      if (b == 0.0) {
+        return 0;
+      }
+      double r = std::fmod(a, b);
+      return NSToCoordRoundWithClamp(float(r));
+    }
+    case Type::Hypot: {
+      MOZ_ASSERT(!aNode.mChildren.IsEmpty(), "unexpected child count");
+      double sumSq = 0.0;
+      for (uint32_t i = 0; i < aNode.mChildren.Length(); ++i) {
+        double v = double(ResolveCalcNode(*aNode.mChildren[i], aPercentageBasis));
+        sumSq += v * v;
+      }
+      return NSToCoordRoundWithClamp(float(std::sqrt(sumSq)));
+    }
   }
 
   MOZ_ASSERT_UNREACHABLE("unexpected calc node type");
@@ -149,6 +212,9 @@ nsStyleCoord::Calc::Resolve(nscoord aPercentageBasis) const
 {
   if (mNode) {
     return ResolveCalcNode(*mNode, aPercentageBasis);
+  }
+  if (!mHasPercent) {
+    return mLength;
   }
   return mLength + NSToCoordFloorClamped(aPercentageBasis * mPercent);
 }

@@ -926,6 +926,41 @@ nsRuleNode::CalcLengthWithInitialFont(nsPresContext* aPresContext,
                         true, false, conditions);
 }
 
+struct FloatLengthCalcOps : public css::CSSValueInputCalcOps,
+                            public css::BasicFloatCalcOps
+{
+  FloatLengthCalcOps(nsStyleContext* aContext,
+                     nsPresContext* aPresContext,
+                     RuleNodeCacheConditions& aConditions)
+    : mContext(aContext),
+      mPresContext(aPresContext),
+      mConditions(aConditions) {}
+
+  nsStyleContext* mContext;
+  nsPresContext* mPresContext;
+  RuleNodeCacheConditions& mConditions;
+
+  float ComputeNumber(const nsCSSValue& aValue)
+  {
+    return ComputeCalc(aValue, *this);
+  }
+
+  float ComputeLeafValue(const nsCSSValue& aValue)
+  {
+    if (aValue.GetUnit() == eCSSUnit_Number) {
+      return aValue.GetFloatValue();
+    }
+    if (aValue.IsLengthUnit()) {
+      return float(nsRuleNode::CalcLength(aValue, mContext,
+                                          mPresContext, mConditions));
+    }
+    if (aValue.GetUnit() == eCSSUnit_Percent) {
+      return aValue.GetPercentValue();
+    }
+    return 0.0f;
+  }
+};
+
 struct LengthPercentPairCalcOps : public css::NumbersAlreadyNormalizedOps
 {
   typedef nsRuleNode::ComputedCalc result_type;
@@ -942,6 +977,15 @@ struct LengthPercentPairCalcOps : public css::NumbersAlreadyNormalizedOps
   nsPresContext* mPresContext;
   RuleNodeCacheConditions& mConditions;
   bool mHasPercent;
+
+  float ComputeNumber(const nsCSSValue& aValue)
+  {
+    if (aValue.GetUnit() == eCSSUnit_Number) {
+      return aValue.GetFloatValue();
+    }
+    FloatLengthCalcOps ops(mContext, mPresContext, mConditions);
+    return ComputeCalc(aValue, ops);
+  }
 
   result_type ComputeLeafValue(const nsCSSValue& aValue)
   {
@@ -1002,7 +1046,7 @@ struct LengthPercentPairCalcOps : public css::NumbersAlreadyNormalizedOps
     }
 
     return result_type(NSCoordSaturatingMultiply(aValue2.mLength, aValue1),
-                       aValue1 * aValue2.mPercent,
+                       aValue2.mHasPercent ? aValue1 * aValue2.mPercent : 0.0f,
                        aValue2.mHasPercent);
   }
 
@@ -1034,7 +1078,7 @@ struct LengthPercentPairCalcOps : public css::NumbersAlreadyNormalizedOps
       return result_type(node.forget());
     }
     return result_type(NSCoordSaturatingMultiply(aValue1.mLength, aValue2),
-                       aValue1.mPercent * aValue2,
+                       aValue1.mHasPercent ? aValue1.mPercent * aValue2 : 0.0f,
                        aValue1.mHasPercent);
   }
 
@@ -1097,6 +1141,136 @@ struct LengthPercentPairCalcOps : public css::NumbersAlreadyNormalizedOps
     node->mHasPercent = node->HasPercent();
     mHasPercent = mHasPercent || node->mHasPercent;
     return result_type(node.forget());
+  }
+
+  result_type
+  MergeAbs(result_type aValue)
+  {
+    if (!aValue.HasNode() && !aValue.mHasPercent) {
+      return result_type(aValue.mLength < 0 ? -aValue.mLength : aValue.mLength,
+                         0.0f, false);
+    }
+    RefPtr<nsStyleCoord::CalcNode> node =
+      nsStyleCoord::CalcNode::Create(nsStyleCoord::CalcNode::Type::Abs);
+    node->mChildren.AppendElement(aValue.ToCalcNode());
+    node->mHasPercent = node->HasPercent();
+    mHasPercent = mHasPercent || node->mHasPercent;
+    return result_type(node.forget());
+  }
+
+  result_type
+  MergeSign(result_type aValue)
+  {
+    if (!aValue.HasNode() && !aValue.mHasPercent) {
+      nscoord s = aValue.mLength > 0 ? 1 : (aValue.mLength < 0 ? -1 : 0);
+      return result_type(s, 0.0f, false);
+    }
+    RefPtr<nsStyleCoord::CalcNode> node =
+      nsStyleCoord::CalcNode::Create(nsStyleCoord::CalcNode::Type::Sign);
+    node->mChildren.AppendElement(aValue.ToCalcNode());
+    node->mHasPercent = node->HasPercent();
+    mHasPercent = mHasPercent || node->mHasPercent;
+    return result_type(node.forget());
+  }
+
+  result_type
+  MergeRound(nsCSSUnit aCalcFunction, result_type aA, result_type aB)
+  {
+    if (!aA.HasNode() && !aB.HasNode() && !aA.mHasPercent && !aB.mHasPercent) {
+      if (aB.mLength == 0) {
+        return result_type(0, 0.0f, false);
+      }
+      double step = std::abs(double(aB.mLength));
+      double q = double(aA.mLength) / step;
+      double r;
+      if (aCalcFunction == eCSSUnit_Calc_Round_Up) {
+        r = std::ceil(q) * step;
+      } else if (aCalcFunction == eCSSUnit_Calc_Round_Down) {
+        r = std::floor(q) * step;
+      } else if (aCalcFunction == eCSSUnit_Calc_Round_ToZero) {
+        r = std::trunc(q) * step;
+      } else {
+        r = std::floor(q + 0.5) * step;
+      }
+      return result_type(NSToCoordRoundWithClamp(float(r)), 0.0f, false);
+    }
+    nsStyleCoord::CalcNode::Type type = nsStyleCoord::CalcNode::Type::RoundNearest;
+    if (aCalcFunction == eCSSUnit_Calc_Round_Up) {
+      type = nsStyleCoord::CalcNode::Type::RoundUp;
+    } else if (aCalcFunction == eCSSUnit_Calc_Round_Down) {
+      type = nsStyleCoord::CalcNode::Type::RoundDown;
+    } else if (aCalcFunction == eCSSUnit_Calc_Round_ToZero) {
+      type = nsStyleCoord::CalcNode::Type::RoundToZero;
+    }
+    RefPtr<nsStyleCoord::CalcNode> node = nsStyleCoord::CalcNode::Create(type);
+    node->mChildren.AppendElement(aA.ToCalcNode());
+    node->mChildren.AppendElement(aB.ToCalcNode());
+    node->mHasPercent = node->HasPercent();
+    mHasPercent = mHasPercent || node->mHasPercent;
+    return result_type(node.forget());
+  }
+
+  result_type
+  MergeModRem(nsCSSUnit aCalcFunction, result_type aA, result_type aB)
+  {
+    if (!aA.HasNode() && !aB.HasNode() && !aA.mHasPercent && !aB.mHasPercent) {
+      if (aB.mLength == 0) {
+        return result_type(0, 0.0f, false);
+      }
+      double a = double(aA.mLength);
+      double b = double(aB.mLength);
+      double r = (aCalcFunction == eCSSUnit_Calc_Mod)
+                   ? (a - std::floor(a / b) * b)
+                   : std::fmod(a, b);
+      return result_type(NSToCoordRoundWithClamp(float(r)), 0.0f, false);
+    }
+    nsStyleCoord::CalcNode::Type type =
+      aCalcFunction == eCSSUnit_Calc_Mod ? nsStyleCoord::CalcNode::Type::Mod
+                                         : nsStyleCoord::CalcNode::Type::Rem;
+    RefPtr<nsStyleCoord::CalcNode> node = nsStyleCoord::CalcNode::Create(type);
+    node->mChildren.AppendElement(aA.ToCalcNode());
+    node->mChildren.AppendElement(aB.ToCalcNode());
+    node->mHasPercent = node->HasPercent();
+    mHasPercent = mHasPercent || node->mHasPercent;
+    return result_type(node.forget());
+  }
+
+  template <typename ArrayT>
+  result_type
+  MergeHypot(const ArrayT& aValues)
+  {
+    bool hasNodeOrPercent = false;
+    for (uint32_t i = 0; i < aValues.Length(); ++i) {
+      if (aValues[i].HasNode() || aValues[i].mHasPercent) {
+        hasNodeOrPercent = true;
+        break;
+      }
+    }
+    if (!hasNodeOrPercent) {
+      double sumSq = 0.0;
+      for (uint32_t i = 0; i < aValues.Length(); ++i) {
+        double v = double(aValues[i].mLength);
+        sumSq += v * v;
+      }
+      return result_type(NSToCoordRoundWithClamp(float(std::sqrt(sumSq))),
+                         0.0f, false);
+    }
+    RefPtr<nsStyleCoord::CalcNode> node =
+      nsStyleCoord::CalcNode::Create(nsStyleCoord::CalcNode::Type::Hypot);
+    for (uint32_t i = 0; i < aValues.Length(); ++i) {
+      node->mChildren.AppendElement(aValues[i].ToCalcNode());
+    }
+    node->mHasPercent = node->HasPercent();
+    mHasPercent = mHasPercent || node->mHasPercent;
+    return result_type(node.forget());
+  }
+
+  result_type
+  MergeAtan2(result_type aY, result_type aX)
+  {
+    double deg = std::atan2(double(aY.mLength), double(aX.mLength)) *
+                 (180.0 / M_PI);
+    return result_type(NSToCoordRoundWithClamp(float(deg)), 0.0f, false);
   }
 
 };
@@ -1513,6 +1687,36 @@ MixColorsInOklch(css::OklchColor aColor1, float aAlpha1,
 }
 
 static bool
+IsDarkColorScheme(nsStyleContext* aContext, nsPresContext* aPresContext)
+{
+  uint8_t scheme = NS_STYLE_COLOR_SCHEME_NORMAL;
+  if (aContext) {
+    scheme = aContext->StyleVisibility()->mColorScheme;
+  }
+  if (scheme == NS_STYLE_COLOR_SCHEME_NORMAL && aPresContext &&
+      aPresContext->Document()) {
+    scheme = aPresContext->Document()->GetMetaColorScheme();
+  }
+
+  bool hasLight = (scheme & NS_STYLE_COLOR_SCHEME_LIGHT) != 0;
+  bool hasDark = (scheme & NS_STYLE_COLOR_SCHEME_DARK) != 0;
+  if (hasLight && hasDark) {
+    int32_t pref = Preferences::GetInt("browser.display.prefers_color_scheme", 1);
+    if (pref == 2) {
+      return true;
+    }
+    if (pref == 1) {
+      return false;
+    }
+    if (pref == 3) {
+      return Preferences::GetInt("ui.color_scheme", 1) == 2;
+    }
+    return (scheme & NS_STYLE_COLOR_SCHEME_DARK_FIRST) != 0;
+  }
+  return hasDark;
+}
+
+static bool
 SetColor(const nsCSSValue& aValue,
          const nscolor aParentColor,
          nsPresContext* aPresContext,
@@ -1596,6 +1800,15 @@ SetColor(const nsCSSValue& aValue,
     aResult = aParentColor;
     result = true;
     aConditions.SetUncacheable();
+  } else if (eCSSUnit_LightDark == unit) {
+    aConditions.SetUncacheable();
+    const nsCSSValue::Array* arr = aValue.GetArrayValue();
+    MOZ_ASSERT(arr && arr->Count() == 2,
+               "light-dark() must have exactly 2 arguments");
+    const nsCSSValue& chosen =
+      IsDarkColorScheme(aContext, aPresContext) ? arr->Item(1) : arr->Item(0);
+    result = SetColor(chosen, aParentColor, aPresContext, aContext,
+                      aResult, aConditions);
   } else if (eCSSUnit_ColorMix == unit) {
     const mozilla::css::ColorMixValue* colorMix = aValue.GetColorMixValue();
     if (colorMix) {
@@ -2034,6 +2247,21 @@ static void SetStyleImage(nsStyleContext* aStyleContext,
     case eCSSUnit_Element:
       aResult.SetElementId(aValue.GetStringBufferValue());
       break;
+    case eCSSUnit_LightDark:
+    {
+      aConditions.SetUncacheable();
+      const nsCSSValue::Array* arr = aValue.GetArrayValue();
+      MOZ_ASSERT(arr && arr->Count() == 2,
+                 "light-dark() must have exactly 2 arguments");
+      const nsCSSValue& chosen =
+        IsDarkColorScheme(aStyleContext, aStyleContext->PresContext())
+          ? arr->Item(1)
+          : arr->Item(0);
+      if (chosen.GetUnit() != eCSSUnit_None) {
+        SetStyleImage(aStyleContext, chosen, aResult, aConditions);
+      }
+      break;
+    }
     case eCSSUnit_Initial:
     case eCSSUnit_Unset:
     case eCSSUnit_Revert:
@@ -5491,6 +5719,93 @@ struct LengthNumberCalcOps : public css::NumbersAlreadyNormalizedOps
     return result;
   }
 
+  result_type
+  MergeAbs(result_type aValue)
+  {
+    LengthNumberCalcObj result;
+    result.mIsNumber = aValue.mIsNumber;
+    result.mValue = std::abs(aValue.mValue);
+    return result;
+  }
+
+  result_type
+  MergeSign(result_type aValue)
+  {
+    LengthNumberCalcObj result;
+    result.mIsNumber = true;
+    if (std::isnan(aValue.mValue) || aValue.mValue == 0.0f) {
+      result.mValue = aValue.mValue;
+    } else {
+      result.mValue = aValue.mValue > 0.0f ? 1.0f : -1.0f;
+    }
+    return result;
+  }
+
+  result_type
+  MergeRound(nsCSSUnit aCalcFunction, result_type aA, result_type aB)
+  {
+    LengthNumberCalcObj result;
+    result.mIsNumber = aA.mIsNumber;
+    if (aB.mValue == 0.0f) {
+      result.mValue = 0.0f;
+      return result;
+    }
+    double step = std::abs(double(aB.mValue));
+    double q = double(aA.mValue) / step;
+    if (aCalcFunction == eCSSUnit_Calc_Round_Up) {
+      result.mValue = float(std::ceil(q) * step);
+    } else if (aCalcFunction == eCSSUnit_Calc_Round_Down) {
+      result.mValue = float(std::floor(q) * step);
+    } else if (aCalcFunction == eCSSUnit_Calc_Round_ToZero) {
+      result.mValue = float(std::trunc(q) * step);
+    } else {
+      result.mValue = float(std::floor(q + 0.5) * step);
+    }
+    return result;
+  }
+
+  result_type
+  MergeModRem(nsCSSUnit aCalcFunction, result_type aA, result_type aB)
+  {
+    LengthNumberCalcObj result;
+    result.mIsNumber = aA.mIsNumber;
+    if (aB.mValue == 0.0f) {
+      result.mValue = 0.0f;
+      return result;
+    }
+    double a = double(aA.mValue);
+    double b = double(aB.mValue);
+    result.mValue = float(aCalcFunction == eCSSUnit_Calc_Mod
+                            ? (a - std::floor(a / b) * b)
+                            : std::fmod(a, b));
+    return result;
+  }
+
+  template <typename ArrayT>
+  result_type
+  MergeHypot(const ArrayT& aValues)
+  {
+    LengthNumberCalcObj result;
+    result.mIsNumber = aValues[0].mIsNumber;
+    double sumSq = 0.0;
+    for (uint32_t i = 0; i < aValues.Length(); ++i) {
+      double v = double(aValues[i].mValue);
+      sumSq += v * v;
+    }
+    result.mValue = float(std::sqrt(sumSq));
+    return result;
+  }
+
+  result_type
+  MergeAtan2(result_type aY, result_type aX)
+  {
+    LengthNumberCalcObj result;
+    result.mIsNumber = true;
+    result.mValue = float(std::atan2(double(aY.mValue), double(aX.mValue)) *
+                          (180.0 / M_PI));
+    return result;
+  }
+
   result_type ComputeLeafValue(const nsCSSValue& aValue)
   {
     LengthNumberCalcObj result;
@@ -5558,8 +5873,14 @@ struct LengthPercentNumberCalcOps : public css::NumbersAlreadyNormalizedOps
     MOZ_ASSERT(aCalcFunction == eCSSUnit_Calc_Times_L,
                "unexpected unit");
     result_type result;
-    result.mLength = aValue1 * aValue2.mLength;
-    result.mPercent = aValue1 * aValue2.mPercent;
+    result.mLength = (mozilla::IsInfinite(aValue1) && aValue2.mLength == 0.0f &&
+                      aValue2.mPercent != 0.0f)
+                       ? 0.0f
+                       : aValue1 * aValue2.mLength;
+    result.mPercent = (mozilla::IsInfinite(aValue1) && aValue2.mPercent == 0.0f &&
+                       aValue2.mLength != 0.0f)
+                        ? 0.0f
+                        : aValue1 * aValue2.mPercent;
     result.mIsNumber = aValue2.mIsNumber;
     return result;
   }
@@ -5575,8 +5896,14 @@ struct LengthPercentNumberCalcOps : public css::NumbersAlreadyNormalizedOps
     if (aCalcFunction == eCSSUnit_Calc_Divided) {
       aValue2 = 1.0f / aValue2;
     }
-    result.mLength = aValue1.mLength * aValue2;
-    result.mPercent = aValue1.mPercent * aValue2;
+    result.mLength = (mozilla::IsInfinite(aValue2) && aValue1.mLength == 0.0f &&
+                      aValue1.mPercent != 0.0f)
+                       ? 0.0f
+                       : aValue1.mLength * aValue2;
+    result.mPercent = (mozilla::IsInfinite(aValue2) && aValue1.mPercent == 0.0f &&
+                       aValue1.mLength != 0.0f)
+                        ? 0.0f
+                        : aValue1.mPercent * aValue2;
     result.mIsNumber = aValue1.mIsNumber;
     return result;
   }
@@ -5610,6 +5937,100 @@ struct LengthPercentNumberCalcOps : public css::NumbersAlreadyNormalizedOps
                               std::min(aCenter.mLength, aMax.mLength));
     result.mPercent = std::max(aMin.mPercent,
                                std::min(aCenter.mPercent, aMax.mPercent));
+    return result;
+  }
+
+  result_type
+  MergeAbs(result_type aValue)
+  {
+    result_type result;
+    result.mIsNumber = aValue.mIsNumber;
+    result.mLength = std::abs(aValue.mLength);
+    result.mPercent = std::abs(aValue.mPercent);
+    return result;
+  }
+
+  result_type
+  MergeSign(result_type aValue)
+  {
+    result_type result;
+    result.mIsNumber = true;
+    float v = aValue.mLength != 0.0f ? aValue.mLength : aValue.mPercent;
+    result.mLength = std::isnan(v) || v == 0.0f ? v : (v > 0.0f ? 1.0f : -1.0f);
+    result.mPercent = 0.0f;
+    return result;
+  }
+
+  result_type
+  MergeRound(nsCSSUnit aCalcFunction, result_type aA, result_type aB)
+  {
+    result_type result;
+    result.mIsNumber = aA.mIsNumber;
+    auto doRound = [&](float a, float b) -> float {
+      if (b == 0.0f) {
+        return 0.0f;
+      }
+      double step = std::abs(double(b));
+      double q = double(a) / step;
+      if (aCalcFunction == eCSSUnit_Calc_Round_Up) {
+        return float(std::ceil(q) * step);
+      }
+      if (aCalcFunction == eCSSUnit_Calc_Round_Down) {
+        return float(std::floor(q) * step);
+      }
+      if (aCalcFunction == eCSSUnit_Calc_Round_ToZero) {
+        return float(std::trunc(q) * step);
+      }
+      return float(std::floor(q + 0.5) * step);
+    };
+    result.mLength = doRound(aA.mLength, aB.mLength);
+    result.mPercent = doRound(aA.mPercent, aB.mPercent);
+    return result;
+  }
+
+  result_type
+  MergeModRem(nsCSSUnit aCalcFunction, result_type aA, result_type aB)
+  {
+    result_type result;
+    result.mIsNumber = aA.mIsNumber;
+    auto doModRem = [&](float a, float b) -> float {
+      if (b == 0.0f) {
+        return 0.0f;
+      }
+      return float(aCalcFunction == eCSSUnit_Calc_Mod
+                     ? (double(a) - std::floor(double(a) / double(b)) * double(b))
+                     : std::fmod(double(a), double(b)));
+    };
+    result.mLength = doModRem(aA.mLength, aB.mLength);
+    result.mPercent = doModRem(aA.mPercent, aB.mPercent);
+    return result;
+  }
+
+  template <typename ArrayT>
+  result_type
+  MergeHypot(const ArrayT& aValues)
+  {
+    result_type result;
+    result.mIsNumber = aValues[0].mIsNumber;
+    double sumLen = 0.0;
+    double sumPct = 0.0;
+    for (uint32_t i = 0; i < aValues.Length(); ++i) {
+      sumLen += double(aValues[i].mLength) * double(aValues[i].mLength);
+      sumPct += double(aValues[i].mPercent) * double(aValues[i].mPercent);
+    }
+    result.mLength = float(std::sqrt(sumLen));
+    result.mPercent = float(std::sqrt(sumPct));
+    return result;
+  }
+
+  result_type
+  MergeAtan2(result_type aY, result_type aX)
+  {
+    result_type result;
+    result.mIsNumber = true;
+    result.mLength = float(std::atan2(double(aY.mLength), double(aX.mLength)) *
+                           (180.0 / M_PI));
+    result.mPercent = 0.0f;
     return result;
   }
 
@@ -7825,6 +8246,12 @@ nsRuleNode::ComputeVisibilityData(void* aStartStruct,
            parentVisibility->mColorAdjust,
            NS_STYLE_COLOR_ADJUST_ECONOMY);
 
+  SetValue(*aRuleData->ValueForColorScheme(), visibility->mColorScheme,
+           conditions,
+           SETVAL_ENUMERATED | SETVAL_UNSET_INHERIT,
+           parentVisibility->mColorScheme,
+           NS_STYLE_COLOR_SCHEME_NORMAL);
+
   COMPUTE_END_INHERITED(Visibility, visibility)
 }
 
@@ -8882,19 +9309,13 @@ nsRuleNode::ComputeBorderData(void* aStartStruct,
   {
     const nsCSSPropertyID* subprops =
       nsCSSProps::SubpropertyEntryFor(eCSSProperty_border_radius);
-    const float RADIUS_MAX = 17895697; // CSS length clamp value
     NS_FOR_CSS_FULL_CORNERS(corner) {
       int cx = FullToHalfCorner(corner, false);
       int cy = FullToHalfCorner(corner, true);
-      nsCSSValue radius = *aRuleData->ValueFor(subprops[corner]);
+      const nsCSSValue& radius = *aRuleData->ValueFor(subprops[corner]);
       nsStyleCoord parentX = parentBorder->mBorderRadius.Get(cx);
       nsStyleCoord parentY = parentBorder->mBorderRadius.Get(cy);
       nsStyleCoord coordX, coordY;
-      // Clamp border radius to the max value so it will not wrap and cause artifacts.
-      // XXX: GetFloatValue fails here sometimes (not a float?)
-      if (radius.GetFloatValue() > RADIUS_MAX) {
-        radius.SetFloatValue(RADIUS_MAX, eCSSUnit_Number);
-      }
       if (SetPairCoords(radius, coordX, coordY, parentX, parentY,
                         SETCOORD_LPH | SETCOORD_INITIAL_ZERO |
                           SETCOORD_STORE_CALC | SETCOORD_UNSET_INITIAL,
@@ -9244,8 +9665,17 @@ nsRuleNode::ComputeListData(void* aStartStruct,
       NS_NOTREACHED("Unexpected value unit");
   }
 
-  // list-style-image: url, none, inherit
+  // list-style-image: url, none, inherit, light-dark()
   const nsCSSValue* imageValue = aRuleData->ValueForListStyleImage();
+  while (eCSSUnit_LightDark == imageValue->GetUnit()) {
+    conditions.SetUncacheable();
+    const nsCSSValue::Array* arr = imageValue->GetArrayValue();
+    MOZ_ASSERT(arr && arr->Count() == 2,
+               "light-dark() must have exactly 2 arguments");
+    imageValue = IsDarkColorScheme(aContext, mPresContext)
+                   ? &arr->Item(1)
+                   : &arr->Item(0);
+  }
   if (eCSSUnit_Image == imageValue->GetUnit()) {
     SetStyleImageRequest([&](nsStyleImageRequest* req) {
       list->mListStyleImage = req;

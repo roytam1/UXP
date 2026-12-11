@@ -10,7 +10,24 @@
 
 #include "webrtc/modules/rtp_rtcp/source/rtp_utility.h"
 
-#include <string.h>
+#include <assert.h>
+#include <math.h>  // ceil
+#include <string.h>  // memcpy
+
+#if defined(_WIN32)
+// Order for these headers are important
+#include <Windows.h>  // FILETIME
+
+#include <WinSock.h>  // timeval
+
+#include <MMSystem.h>  // timeGetTime
+#elif ((defined WEBRTC_LINUX) || (defined WEBRTC_BSD) || (defined WEBRTC_MAC) || defined WEBRTC_HURD)
+#include <sys/time.h>  // gettimeofday
+#include <time.h>
+#endif
+#if (defined(_DEBUG) && defined(_WIN32) && (_MSC_VER >= 1400))
+#include <stdio.h>
+#endif
 
 #include "webrtc/base/logging.h"
 #include "webrtc/modules/rtp_rtcp/source/byte_io.h"
@@ -57,7 +74,7 @@ bool StringCompare(const char* str1, const char* str2,
                    const uint32_t length) {
   return _strnicmp(str1, str2, length) == 0;
 }
-#elif defined(WEBRTC_LINUX) || defined(WEBRTC_BSD) || defined(WEBRTC_MAC)
+#elif defined(WEBRTC_LINUX) || defined(WEBRTC_BSD) || defined(WEBRTC_MAC) || defined(WEBRTC_HURD)
 bool StringCompare(const char* str1, const char* str2,
                    const uint32_t length) {
   return strncasecmp(str1, str2, length) == 0;

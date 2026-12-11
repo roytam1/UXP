@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<!-- Any copyright is dedicated to the Public Domain.
+   - http://creativecommons.org/publicdomain/zero/1.0/ -->
+<html>
+<head>
+<style>
+  :root {
+    --light-c: green;
+    --dark-c: green;
+  }
+  .box {
+    width: 50px;
+    height: 20px;
+  }
+  .light { color-scheme: light; }
+  .dark { color-scheme: dark; }
+
+  .t1 { background-color: light-dark(green, red); }
+  .t2 { background-color: light-dark(red, green); }
+  .t3 { background-color: light-dark(var(--light-c), red); }
+  .t4 { background-color: light-dark(red, var(--dark-c)); }
+  .t5 { background-color: light-dark(light-dark(green, red), red); }
+  .t6 { background-color: light-dark(red, light-dark(red, green)); }
+  .t7 { background-image: light-dark(linear-gradient(green, green), linear-gradient(red, red)); }
+  .t8 { background-image: light-dark(linear-gradient(red, red), linear-gradient(green, green)); }
+  .t9 {
+    background-color: green;
+    background-image: light-dark(linear-gradient(red, red), none);
+  }
+  .t10 {
+    background-color: green;
+    background-color: light-dark(red, url(nonexistent.png));
+  }
+  ul {
+    margin: 0;
+    padding-left: 20px;
+  }
+  .ls-light {
+    list-style-image: light-dark(
+      url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10' fill='green'/></svg>"),
+      url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10' fill='red'/></svg>")
+    );
+  }
+  .ls-dark {
+    list-style-image: light-dark(
+      url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10' fill='red'/></svg>"),
+      url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10' fill='green'/></svg>")
+    );
+  }
+</style>
+</head>
+<body>
+  <div class="light">
+    <div class="box t1"></div>
+    <div class="box t3"></div>
+    <div class="box t5"></div>
+    <div class="box t7"></div>
+    <div class="box t10"></div>
+    <ul class="ls-light"><li></li></ul>
+  </div>
+  <div class="dark">
+    <div class="box t2"></div>
+    <div class="box t4"></div>
+    <div class="box t6"></div>
+    <div class="box t8"></div>
+    <div class="box t9"></div>
+    <ul class="ls-dark"><li></li></ul>
+  </div>
+</body>
+</html>

@@ -225,6 +225,15 @@ interface nsIMsgAccountManager : nsISupports {
 
   // Used to sort servers (accounts) for e.g. the folder pane
   long getSortOrder(in nsIMsgIncomingServer server);
+
+  /**
+   * Reorder accounts to match the comma-separated list of account keys.
+   * Updates the in-memory account list, persists mail.accountmanager.accounts,
+   * sets mail.accountmanager.accounts.ordered to true, and notifies observers.
+   *
+   * @param aAccountKeys Comma-separated account keys in desired order.
+   */
+  void reorderAccounts(in ACString aAccountKeys);
 };
 
 %{C++

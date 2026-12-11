@@ -373,7 +373,6 @@ private:
   } mBackgroundOperations;
 
   nsCOMPtr<nsISupports> mSecurityInfo;
-  int64_t mPredictedDataSize;
   uint32_t mUseCount;
 };
 

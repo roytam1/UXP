@@ -15,6 +15,8 @@
 #include "webrtc/common_types.h"
 #include "webrtc/modules/audio_coding/codecs/opus/opus_interface.h"
 
+#include <limits>
+
 namespace webrtc {
 
 namespace {

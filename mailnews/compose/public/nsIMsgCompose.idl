@@ -16,6 +16,7 @@ interface nsIMsgSend;
 interface nsIMsgIdentity;
 interface nsIMsgProgress;
 interface nsIDocShell;
+interface nsIDOMElement;
 interface mozIDOMWindowProxy;
 interface nsIEditor;
 interface nsIMsgWindow;
@@ -174,6 +175,15 @@ interface nsIMsgCompose : nsIMsgSendListener {
    * @return a value from nsIMsgCompConvertible.
    */
   long bodyConvertible();
+
+  /**
+   * The level of "convertibility" of the given DOM element subtree to
+   * plaintext.
+   *
+   * @param aNode The root DOM element to inspect.
+   * @return a value from nsIMsgCompConvertible.
+   */
+  long nodeTreeConvertible(in nsIDOMElement aNode);
 
   /**
    * The identity currently selected for the message compose object. When set
