@@ -138,6 +138,13 @@ Is(const HandleValue v)
     return v.isObject() && v.toObject().is<T>();
 }
 
+// WebIDL dictionaries treat a null argument like an empty dictionary.
+MOZ_ALWAYS_INLINE bool
+IsDictionaryArg(HandleValue v)
+{
+    return !v.isUndefined() && !v.isNull();
+}
+
 #ifdef DEBUG
 static bool
 IsReadableStreamController(const JSObject* controller)
@@ -977,6 +984,7 @@ class PipeToState : public NativeObject
         Slot_AbortAlgorithm,
         Slot_PendingAction,
         Slot_PendingWrites,
+        Slot_PendingChunk,
         SlotCount
     };
 
@@ -988,6 +996,7 @@ class PipeToState : public NativeObject
         Flag_ShuttingDown = 1 << 3,
         Flag_Reading = 1 << 4,
         Flag_HasError = 1 << 5,
+        Flag_HasPendingChunk = 1 << 6,
     };
 
   public:
@@ -995,7 +1004,8 @@ class PipeToState : public NativeObject
         Action_None,
         Action_AbortDest,
         Action_CancelSource,
-        Action_CloseDest
+        Action_CloseDest,
+        Action_Finalize
     };
 
     static const Class class_;
@@ -1011,6 +1021,11 @@ class PipeToState : public NativeObject
     void setShuttingDown() { setFlags(flags() | Flag_ShuttingDown); }
     void setReading() { setFlags(flags() | Flag_Reading); }
     void clearReading() { setFlags(flags() & ~Flag_Reading); }
+    bool hasPendingChunk() const { return flags() & Flag_HasPendingChunk; }
+    void setHasPendingChunk() { setFlags(flags() | Flag_HasPendingChunk); }
+    void clearHasPendingChunk() { setFlags(flags() & ~Flag_HasPendingChunk); }
+    Value pendingChunk() const { return getFixedSlot(Slot_PendingChunk); }
+    void setPendingChunk(HandleValue chunk) { setFixedSlot(Slot_PendingChunk, chunk); }
     void setError(HandleValue error) {
         setFixedSlot(Slot_StoredError, error);
         setFlags(flags() | Flag_HasError);
@@ -1245,7 +1260,7 @@ ReadableStream::constructor(JSContext* cx, unsigned argc, Value* vp)
     RootedValue size(cx);
     RootedValue highWaterMark(cx);
 
-    if (!options.isUndefined()) {
+    if (IsDictionaryArg(options)) {
         if (!GetProperty(cx, options, cx->names().size, &size))
             return false;
 
@@ -1386,7 +1401,7 @@ ReadableStream_getReader_impl(JSContext* cx, const CallArgs& args)
     //         ? AcquireReadableStreamDefaultReader(this).
     RootedValue modeVal(cx);
     HandleValue optionsVal = args.get(0);
-    if (!optionsVal.isUndefined()) {
+    if (IsDictionaryArg(optionsVal)) {
         if (!GetProperty(cx, optionsVal, cx->names().mode, &modeVal))
             return false;
     }
@@ -1687,7 +1702,7 @@ ReadableStream_values_impl(JSContext* cx, const CallArgs& args)
 
     bool preventCancel = false;
     HandleValue optionsVal = args.get(0);
-    if (!optionsVal.isUndefined()) {
+    if (IsDictionaryArg(optionsVal)) {
         RootedValue option(cx);
         if (!GetProperty(cx, optionsVal, cx->names().preventCancel, &option))
             return false;
@@ -1755,7 +1770,7 @@ ReadableStream_pipeThrough(JSContext* cx, unsigned argc, Value* vp)
     bool preventCancel = false;
     RootedValue signal(cx, UndefinedValue());
     HandleValue optionsVal = args.get(1);
-    if (!optionsVal.isUndefined()) {
+    if (IsDictionaryArg(optionsVal)) {
         RootedValue option(cx);
         if (!GetProperty(cx, optionsVal, cx->names().preventClose, &option))
             return false;
@@ -1829,7 +1844,7 @@ ReadableStream_pipeTo(JSContext* cx, unsigned argc, Value* vp)
     bool preventCancel = false;
     RootedValue signal(cx, UndefinedValue());
     HandleValue optionsVal = args.get(1);
-    if (!optionsVal.isUndefined()) {
+    if (IsDictionaryArg(optionsVal)) {
         RootedValue option(cx);
         if (!GetProperty(cx, optionsVal, cx->names().preventClose, &option))
             return ReturnPromiseRejectedWithPendingError(cx, args);
@@ -2669,6 +2684,12 @@ WritableStreamDefaultWriterWrite(JSContext* cx, Handle<WritableStreamDefaultWrit
 MOZ_MUST_USE static JSObject*
 WritableStreamClose(JSContext* cx, Handle<WritableStream*> stream)
 {
+    if (stream->closed() || stream->errored()) {
+        JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
+                                  JSMSG_WRITABLESTREAM_CLOSED_OR_ERRORED, "close");
+        return PromiseRejectedWithPendingError(cx);
+    }
+
     Rooted<PromiseObject*> promise(cx, PromiseObject::createSkippingExecutor(cx));
     if (!promise)
         return nullptr;
@@ -2922,7 +2943,7 @@ WritableStream::constructor(JSContext* cx, unsigned argc, Value* vp)
     RootedValue size(cx);
     RootedValue highWaterMark(cx);
     HandleValue strategyVal = args.get(1);
-    if (!strategyVal.isUndefined()) {
+    if (IsDictionaryArg(strategyVal)) {
         if (!GetProperty(cx, strategyVal, cx->names().size, &size))
             return false;
         if (!GetProperty(cx, strategyVal, cx->names().highWaterMark, &highWaterMark))
@@ -3292,6 +3313,14 @@ CLASS_SPEC(WritableStreamDefaultController, 0, WritableControllerSlotCount,
 [[nodiscard]] static bool
 PipeToStep(JSContext* cx, Handle<PipeToState*> state);
 
+static bool
+PipeToClosedIgnoredHandler(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    args.rval().setUndefined();
+    return true;
+}
+
 [[nodiscard]] static bool
 PipeToFinalize(JSContext* cx, Handle<PipeToState*> state, HandleValue error, bool hasError)
 {
@@ -3318,6 +3347,16 @@ PipeToFinalize(JSContext* cx, Handle<PipeToState*> state, HandleValue error, boo
     RootedNativeObject reader(cx, state->reader());
     if (!reader->getFixedSlot(ReaderSlot_Stream).isUndefined()) {
         if (!ReadableStreamReaderGenericRelease(cx, reader))
+            return false;
+    }
+
+    RootedValue closedVal(cx, reader->getFixedSlot(ReaderSlot_ClosedPromise));
+    if (closedVal.isObject()) {
+        RootedObject closedPromise(cx, &closedVal.toObject());
+        RootedObject onClosed(cx, NewHandler(cx, PipeToClosedIgnoredHandler, state));
+        if (!onClosed)
+            return false;
+        if (!JS::AddPromiseReactions(cx, closedPromise, onClosed, onClosed))
             return false;
     }
 
@@ -3394,6 +3433,22 @@ PipeToPerformPendingAction(JSContext* cx, Handle<PipeToState*> state)
     return PipeToWaitForAction(cx, state, actionPromise, error, state->hasError());
 }
 
+// Performs the deferred shutdown action once nothing is in flight any more.
+[[nodiscard]] static bool
+PipeToMaybePerformPendingAction(JSContext* cx, Handle<PipeToState*> state)
+{
+    if (state->shuttingDown() &&
+        state->pendingAction() != PipeToState::Action_None &&
+        state->pendingWrites() == 0 &&
+        !state->reading() &&
+        !state->hasPendingChunk())
+    {
+        return PipeToPerformPendingAction(cx, state);
+    }
+
+    return true;
+}
+
 [[nodiscard]] static bool
 PipeToShutdown(JSContext* cx, Handle<PipeToState*> state, HandleValue error, bool hasError,
                PipeToState::PendingAction action)
@@ -3406,7 +3461,10 @@ PipeToShutdown(JSContext* cx, Handle<PipeToState*> state, HandleValue error, boo
         state->setError(error);
     state->setPendingAction(action);
 
-    if (state->pendingWrites() > 0 && state->dest()->writable() &&
+    // A read that is already in flight may still deliver a chunk that must be
+    // written before the action runs.
+    if ((state->pendingWrites() > 0 || state->reading() || state->hasPendingChunk()) &&
+        state->dest()->writable() &&
         !WritableStreamCloseQueuedOrInFlight(state->dest()))
     {
         return true;
@@ -3419,13 +3477,13 @@ PipeToShutdown(JSContext* cx, Handle<PipeToState*> state, HandleValue error, boo
 PipeToShutdown(JSContext* cx, Handle<PipeToState*> state)
 {
     RootedValue error(cx, UndefinedValue());
-    return PipeToShutdown(cx, state, error, false, PipeToState::Action_None);
+    return PipeToShutdown(cx, state, error, false, PipeToState::Action_Finalize);
 }
 
 [[nodiscard]] static bool
 PipeToShutdownWithError(JSContext* cx, Handle<PipeToState*> state, HandleValue error)
 {
-    return PipeToShutdown(cx, state, error, true, PipeToState::Action_None);
+    return PipeToShutdown(cx, state, error, true, PipeToState::Action_Finalize);
 }
 
 [[nodiscard]] static bool
@@ -3457,11 +3515,37 @@ PipeToGetWriterDesiredSize(JSContext* cx, Handle<WritableStreamDefaultWriter*> w
     return true;
 }
 
+static bool PipeToWriteFulfilledHandler(JSContext* cx, unsigned argc, Value* vp);
+static bool PipeToWriteRejectedHandler(JSContext* cx, unsigned argc, Value* vp);
+
 static bool
 PipeToReadyFulfilledHandler(JSContext* cx, unsigned argc, Value* vp)
 {
     CallArgs args = CallArgsFromVp(argc, vp);
     Rooted<PipeToState*> state(cx, TargetFromHandler<PipeToState>(args.callee()));
+
+    // The writer can take a chunk now; deliver the one the read handler parked.
+    if (state->hasPendingChunk()) {
+        RootedValue chunk(cx, state->pendingChunk());
+        state->clearHasPendingChunk();
+
+        Rooted<WritableStreamDefaultWriter*> writer(cx, state->writer());
+        RootedObject writePromise(cx, WritableStreamDefaultWriterWrite(cx, writer, chunk));
+        if (!writePromise)
+            return false;
+
+        state->addPendingWrite();
+
+        RootedObject onWriteFulfilled(cx, NewHandler(cx, PipeToWriteFulfilledHandler, state));
+        if (!onWriteFulfilled)
+            return false;
+        RootedObject onWriteRejected(cx, NewHandler(cx, PipeToWriteRejectedHandler, state));
+        if (!onWriteRejected)
+            return false;
+        if (!JS::AddPromiseReactions(cx, writePromise, onWriteFulfilled, onWriteRejected))
+            return false;
+    }
+
     if (!PipeToStep(cx, state))
         return false;
     args.rval().setUndefined();
@@ -3473,6 +3557,8 @@ PipeToReadyRejectedHandler(JSContext* cx, unsigned argc, Value* vp)
 {
     CallArgs args = CallArgsFromVp(argc, vp);
     Rooted<PipeToState*> state(cx, TargetFromHandler<PipeToState>(args.callee()));
+    // A parked chunk is dropped; PipeToStep sees the errored dest and shuts down.
+    state->clearHasPendingChunk();
     if (!PipeToStep(cx, state))
         return false;
     args.rval().setUndefined();
@@ -3486,16 +3572,10 @@ PipeToWriteFulfilledHandler(JSContext* cx, unsigned argc, Value* vp)
     Rooted<PipeToState*> state(cx, TargetFromHandler<PipeToState>(args.callee()));
     state->finishPendingWrite();
 
-    if (state->shuttingDown() && state->pendingWrites() == 0) {
-        if (!PipeToPerformPendingAction(cx, state))
-            return false;
-    } else if (!state->shuttingDown()) {
-        if (!PipeToStep(cx, state))
-            return false;
-    }
-
+    if (!state->shuttingDown() && !PipeToStep(cx, state))
+        return false;
     args.rval().setUndefined();
-    return true;
+    return PipeToMaybePerformPendingAction(cx, state);
 }
 
 static bool
@@ -3505,16 +3585,10 @@ PipeToWriteRejectedHandler(JSContext* cx, unsigned argc, Value* vp)
     Rooted<PipeToState*> state(cx, TargetFromHandler<PipeToState>(args.callee()));
     state->finishPendingWrite();
 
-    if (state->shuttingDown() && state->pendingWrites() == 0) {
-        if (!PipeToPerformPendingAction(cx, state))
-            return false;
-    } else if (!state->shuttingDown()) {
-        if (!PipeToStep(cx, state))
-            return false;
-    }
-
+    if (!state->shuttingDown() && !PipeToStep(cx, state))
+        return false;
     args.rval().setUndefined();
-    return true;
+    return PipeToMaybePerformPendingAction(cx, state);
 }
 
 static bool
@@ -3523,11 +3597,6 @@ PipeToReadFulfilledHandler(JSContext* cx, unsigned argc, Value* vp)
     CallArgs args = CallArgsFromVp(argc, vp);
     Rooted<PipeToState*> state(cx, TargetFromHandler<PipeToState>(args.callee()));
     state->clearReading();
-
-    if (state->shuttingDown()) {
-        args.rval().setUndefined();
-        return true;
-    }
 
     RootedValue resultVal(cx, args.get(0));
     if (!resultVal.isObject()) {
@@ -3541,7 +3610,63 @@ PipeToReadFulfilledHandler(JSContext* cx, unsigned argc, Value* vp)
         return false;
     bool done = ToBoolean(doneVal);
 
+    // A chunk that was already read still has to be written, even when a
+    // shutdown is under way: the pending action waits for it through
+    // pendingWrites() and hasPendingChunk().
+    bool canWrite = !done && state->dest()->writable() &&
+                    !WritableStreamCloseQueuedOrInFlight(state->dest());
+
+    if (canWrite) {
+        RootedValue chunk(cx);
+        if (!GetProperty(cx, result, result, cx->names().value, &chunk))
+            return false;
+
+        Rooted<WritableStreamDefaultWriter*> writer(cx, state->writer());
+
+        bool hasSize;
+        double desiredSize;
+        if (!PipeToGetWriterDesiredSize(cx, writer, &hasSize, &desiredSize))
+            return false;
+        if (!hasSize || desiredSize <= 0) {
+            state->setPendingChunk(chunk);
+            state->setHasPendingChunk();
+
+            RootedValue readyVal(cx, writer->getFixedSlot(WritableWriterSlot_ReadyPromise));
+            RootedObject readyPromise(cx, &readyVal.toObject());
+            RootedObject onReadyFulfilled(cx, NewHandler(cx, PipeToReadyFulfilledHandler, state));
+            if (!onReadyFulfilled)
+                return false;
+            RootedObject onReadyRejected(cx, NewHandler(cx, PipeToReadyRejectedHandler, state));
+            if (!onReadyRejected)
+                return false;
+            if (!JS::AddPromiseReactions(cx, readyPromise, onReadyFulfilled, onReadyRejected))
+                return false;
+
+            args.rval().setUndefined();
+            return PipeToMaybePerformPendingAction(cx, state);
+        }
+
+        RootedObject writePromise(cx, WritableStreamDefaultWriterWrite(cx, writer, chunk));
+        if (!writePromise)
+            return false;
+
+        state->addPendingWrite();
+
+        RootedObject onFulfilled(cx, NewHandler(cx, PipeToWriteFulfilledHandler, state));
+        if (!onFulfilled)
+            return false;
+        RootedObject onRejected(cx, NewHandler(cx, PipeToWriteRejectedHandler, state));
+        if (!onRejected)
+            return false;
+        if (!JS::AddPromiseReactions(cx, writePromise, onFulfilled, onRejected))
+            return false;
+    }
+
+    args.rval().setUndefined();
+
     if (done) {
+        if (state->shuttingDown())
+            return PipeToMaybePerformPendingAction(cx, state);
         if (state->preventClose())
             return PipeToShutdown(cx, state);
 
@@ -3549,31 +3674,10 @@ PipeToReadFulfilledHandler(JSContext* cx, unsigned argc, Value* vp)
         return PipeToShutdown(cx, state, error, false, PipeToState::Action_CloseDest);
     }
 
-    RootedValue chunk(cx);
-    if (!GetProperty(cx, result, result, cx->names().value, &chunk))
-        return false;
+    if (state->shuttingDown())
+        return PipeToMaybePerformPendingAction(cx, state);
 
-    Rooted<WritableStreamDefaultWriter*> writer(cx, state->writer());
-    RootedObject writePromise(cx, WritableStreamDefaultWriterWrite(cx, writer, chunk));
-    if (!writePromise)
-        return false;
-
-    state->addPendingWrite();
-
-    RootedObject onFulfilled(cx, NewHandler(cx, PipeToWriteFulfilledHandler, state));
-    if (!onFulfilled)
-        return false;
-    RootedObject onRejected(cx, NewHandler(cx, PipeToWriteRejectedHandler, state));
-    if (!onRejected)
-        return false;
-    if (!JS::AddPromiseReactions(cx, writePromise, onFulfilled, onRejected))
-        return false;
-
-    if (!PipeToStep(cx, state))
-        return false;
-
-    args.rval().setUndefined();
-    return true;
+    return PipeToStep(cx, state);
 }
 
 static bool
@@ -3584,9 +3688,15 @@ PipeToReadRejectedHandler(JSContext* cx, unsigned argc, Value* vp)
     state->clearReading();
 
     if (state->preventAbort())
-        return PipeToShutdownWithError(cx, state, args.get(0));
+    {
+        if (!PipeToShutdownWithError(cx, state, args.get(0)))
+            return false;
+        return PipeToMaybePerformPendingAction(cx, state);
+    }
 
-    return PipeToShutdown(cx, state, args.get(0), true, PipeToState::Action_AbortDest);
+    if (!PipeToShutdown(cx, state, args.get(0), true, PipeToState::Action_AbortDest))
+        return false;
+    return PipeToMaybePerformPendingAction(cx, state);
 }
 
 static bool
@@ -3611,6 +3721,7 @@ PipeToStep(JSContext* cx, Handle<PipeToState*> state)
 
     // Errors propagate forward.
     if (source->errored()) {
+        state->clearHasPendingChunk();
         RootedValue storedError(cx, source->getFixedSlot(StreamSlot_StoredError));
         if (state->preventAbort())
             return PipeToShutdownWithError(cx, state, storedError);
@@ -3647,23 +3758,6 @@ PipeToStep(JSContext* cx, Handle<PipeToState*> state)
 
     if (state->reading())
         return true;
-
-    Rooted<WritableStreamDefaultWriter*> writer(cx, state->writer());
-    bool hasSize;
-    double desiredSize;
-    if (!PipeToGetWriterDesiredSize(cx, writer, &hasSize, &desiredSize))
-        return false;
-    if (!hasSize || desiredSize <= 0) {
-        RootedValue readyVal(cx, writer->getFixedSlot(WritableWriterSlot_ReadyPromise));
-        RootedObject readyPromise(cx, &readyVal.toObject());
-        RootedObject onFulfilled(cx, NewHandler(cx, PipeToReadyFulfilledHandler, state));
-        if (!onFulfilled)
-            return false;
-        RootedObject onRejected(cx, NewHandler(cx, PipeToReadyRejectedHandler, state));
-        if (!onRejected)
-            return false;
-        return JS::AddPromiseReactions(cx, readyPromise, onFulfilled, onRejected);
-    }
 
     state->setReading();
     Rooted<ReadableStreamDefaultReader*> reader(cx, state->reader());

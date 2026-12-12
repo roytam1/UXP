@@ -667,6 +667,7 @@ MSG_DEF(JSMSG_WRITABLESTREAM_LOCKED,                     0, JSEXN_TYPEERR, "A Wr
 MSG_DEF(JSMSG_WRITABLESTREAM_NOT_WRITABLE,               1, JSEXN_TYPEERR, "'{0}' may only be called on a writable stream.")
 MSG_DEF(JSMSG_WRITABLESTREAM_NOT_OWNED,                  1, JSEXN_TYPEERR, "The WritableStream writer method '{0}' may only be called on a writer owned by a stream.")
 MSG_DEF(JSMSG_WRITABLESTREAM_CLOSING_OR_CLOSED,          1, JSEXN_TYPEERR, "WritableStream method '{0}' called on a closing or closed stream.")
+MSG_DEF(JSMSG_WRITABLESTREAM_CLOSED_OR_ERRORED,          1, JSEXN_TYPEERR, "WritableStream method '{0}' called on a closed or errored stream.")
 MSG_DEF(JSMSG_WRITABLESTREAM_UNDERLYINGSINK_TYPE_WRONG,  0, JSEXN_RANGEERR, "'underlyingSink.type' must be undefined.")
 MSG_DEF(JSMSG_WRITABLESTREAM_CONTROLLER_SET,             0, JSEXN_TYPEERR, "The WritableStream already has a controller defined.")
 MSG_DEF(JSMSG_WRITABLESTREAM_RELEASED,                   0, JSEXN_TYPEERR, "The WritableStream writer was released.")
