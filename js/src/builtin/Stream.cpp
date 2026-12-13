@@ -4413,6 +4413,11 @@ ReadableStream::cancel(JSContext* cx, Handle<ReadableStream*> stream, HandleValu
     return JS::CallOriginalPromiseThen(cx, sourceCancelPromise, returnUndefined, nullptr);
 }
 
+MOZ_MUST_USE static bool
+ReadableByteStreamControllerCommitPullIntoDescriptor(
+  JSContext* cx, Handle<ReadableStream*> stream,
+  Handle<PullIntoDescriptor*> pullIntoDescriptor);
+
 // Streams spec, 3.4.4. ReadableStreamClose ( stream )
 MOZ_MUST_USE bool
 ReadableStreamCloseInternal(JSContext* cx, Handle<ReadableStream*> stream)
@@ -4460,6 +4465,29 @@ ReadableStreamCloseInternal(JSContext* cx, Handle<ReadableStream*> stream)
           // and ReadableStreamGetNumReadRequests assume an object here.
           if (!SetNewList(cx, reader, ReaderSlot_Requests))
               return false;
+      }
+  } else if (reader->is<ReadableStreamBYOBReader>()) {
+      // Step 5 only covers default readers. The spec settles BYOB readers'
+      // pending pull-intos through the controller, but external sources
+      // (fetch) close the stream directly and never run the queue machinery,
+      // so commit every outstanding pull-into here: each pending read()
+      // then settles with an empty view and done:true instead of hanging.
+      RootedNativeObject controller(cx, ControllerFromStream(stream));
+      if (controller->is<ReadableByteStreamController>()) {
+          RootedValue pendingVal(cx,
+            controller->getFixedSlot(ByteControllerSlot_PendingPullIntos));
+          RootedNativeObject pendingPullIntos(cx,
+            &pendingVal.toObject().as<NativeObject>());
+          Rooted<PullIntoDescriptor*> pullIntoDescriptor(cx);
+          while (pendingPullIntos->getDenseInitializedLength() != 0) {
+              pullIntoDescriptor =
+                ShiftFromList<PullIntoDescriptor>(cx, pendingPullIntos);
+              if (!pullIntoDescriptor)
+                  return false;
+              if (!ReadableByteStreamControllerCommitPullIntoDescriptor(
+                      cx, stream, pullIntoDescriptor))
+                  return false;
+          }
       }
   }
 

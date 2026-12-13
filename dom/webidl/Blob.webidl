@@ -22,6 +22,9 @@ interface Blob {
 
   readonly attribute DOMString type;
 
+  [Throws, NewObject, Func="nsContentUtils::StreamsEnabled"]
+  ReadableStream stream();
+
   // readonly attribute boolean isClosed; TODO bug 1048321
 
   //slice Blob into byte-ranged chunks
