@@ -673,6 +673,12 @@ MSG_DEF(JSMSG_WRITABLESTREAM_CONTROLLER_SET,             0, JSEXN_TYPEERR, "The 
 MSG_DEF(JSMSG_WRITABLESTREAM_RELEASED,                   0, JSEXN_TYPEERR, "The WritableStream writer was released.")
 MSG_DEF(JSMSG_WRITABLESTREAM_CLOSE_QUEUED,               0, JSEXN_TYPEERR, "The WritableStream is already closing.")
 
+// TransformStream
+MSG_DEF(JSMSG_TRANSFORMSTREAM_ALREADY_CLOSED,            0, JSEXN_TYPEERR, "'TransformStream' is already closed.")
+MSG_DEF(JSMSG_TRANSFORMSTREAM_NO_LONGER_USABLE,          0, JSEXN_TYPEERR, "'TransformStream' is no longer usable.")
+MSG_DEF(JSMSG_TRANSFORMSTREAM_BAD_READABLETYPE,          0, JSEXN_RANGEERR, "TransformStream: readableType is defined but not supported")
+MSG_DEF(JSMSG_TRANSFORMSTREAM_BAD_WRITABLETYPE,          0, JSEXN_RANGEERR, "TransformStream: writableType is defined but not supported")
+
 // Other Stream-related
 MSG_DEF(JSMSG_STREAM_INVALID_HIGHWATERMARK,             0, JSEXN_RANGEERR, "'highWaterMark' must be a non-negative, non-NaN number.")
 

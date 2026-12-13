@@ -118,6 +118,8 @@ IF_SAB(real,imaginary)(Atomics, InitAtomicsClass, OCLASP(Atomics)) \
     real(WritableStream,        InitViaClassSpec,       &js::WritableStream::class_) \
     real(WritableStreamDefaultWriter,          InitViaClassSpec, &js::WritableStreamDefaultWriter::class_) \
     real(WritableStreamDefaultController,      InitViaClassSpec, &js::WritableStreamDefaultController::class_) \
+    real(TransformStream,                      InitViaClassSpec, &js::TransformStream::class_) \
+    real(TransformStreamDefaultController,     InitViaClassSpec, &js::TransformStreamDefaultController::class_) \
     real(ByteLengthQueuingStrategy,           InitViaClassSpec, &js::ByteLengthQueuingStrategy::class_) \
     real(CountQueuingStrategy,  InitViaClassSpec,       &js::CountQueuingStrategy::class_) \
     real(WeakRef,               InitWeakRefClass,       OCLASP(WeakRef)) \

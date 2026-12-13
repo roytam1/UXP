@@ -160,6 +160,7 @@
     macro(Float32x4, Float32x4, "Float32x4") \
     macro(float64, float64, "float64") \
     macro(Float64x2, Float64x2, "Float64x2") \
+    macro(flush, flush, "flush") \
     macro(for, for_, "for") \
     macro(forceInterpreter, forceInterpreter, "forceInterpreter") \
     macro(forEach, forEach, "forEach") \
@@ -333,6 +334,7 @@
     macro(pull, pull, "pull") \
     macro(raw, raw, "raw") \
     macro(readable, readable, "readable") \
+    macro(readableType, readableType, "readableType") \
     macro(ReadableByteStreamControllerGetDesiredSize, \
           ReadableByteStreamControllerGetDesiredSize, \
           "ReadableByteStreamControllerGetDesiredSize") \
@@ -429,6 +431,7 @@
     macro(switch, switch_, "switch") \
     macro(Symbol_iterator_fun, Symbol_iterator_fun, "[Symbol.iterator]") \
     macro(target, target, "target") \
+    macro(terminate, terminate, "terminate") \
     macro(test, test, "test") \
     macro(then, then, "then") \
     macro(this, this_, "this") \
@@ -446,6 +449,7 @@
     macro(toSorted, toSorted, "toSorted") \
     macro(toString, toString, "toString") \
     macro(toUTCString, toUTCString, "toUTCString") \
+    macro(transform, transform, "transform") \
     macro(true, true_, "true") \
     macro(try, try_, "try") \
     macro(type, type, "type") \
@@ -488,6 +492,7 @@
     macro(with, with, "with") \
     macro(write, write, "write") \
     macro(writable, writable, "writable") \
+    macro(writableType, writableType, "writableType") \
     macro(year, year, "year") \
     macro(yield, yield, "yield") \
     /* Type names must be contiguous and ordered; see js::TypeName. */ \

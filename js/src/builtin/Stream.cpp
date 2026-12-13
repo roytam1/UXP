@@ -145,6 +145,15 @@ IsDictionaryArg(HandleValue v)
     return !v.isUndefined() && !v.isNull();
 }
 
+static bool
+IsAbortSignal(HandleValue v)
+{
+    if (!v.isObject())
+        return false;
+    const Class* clasp = v.toObject().getClass();
+    return clasp->name && strcmp(clasp->name, "AbortSignal") == 0;
+}
+
 #ifdef DEBUG
 static bool
 IsReadableStreamController(const JSObject* controller)
@@ -1746,22 +1755,21 @@ ReadableStream_pipeThrough(JSContext* cx, unsigned argc, Value* vp)
     Rooted<ReadableStream*> stream(cx, &args.thisv().toObject().as<ReadableStream>());
 
     // Step 2: Let readable be ? GetV(transform, "readable").
-    // Step 3: Let writable be ? GetV(transform, "writable").
     RootedValue transform(cx, args.get(0));
     RootedValue readableVal(cx);
-    RootedValue writableVal(cx);
     if (!GetProperty(cx, transform, cx->names().readable, &readableVal))
         return false;
-    if (!GetProperty(cx, transform, cx->names().writable, &writableVal))
-        return false;
-
-    // Step 4: Let promise be ? ReadableStreamPipeTo(this, writable, ...).
-    if (!Is<WritableStream>(writableVal)) {
-        ReportArgTypeError(cx, "ReadableStream.pipeThrough", "WritableStream", writableVal);
-        return false;
-    }
     if (!Is<ReadableStream>(readableVal)) {
         ReportArgTypeError(cx, "ReadableStream.pipeThrough", "ReadableStream", readableVal);
+        return false;
+    }
+
+    // Step 3: Let writable be ? GetV(transform, "writable").
+    RootedValue writableVal(cx);
+    if (!GetProperty(cx, transform, cx->names().writable, &writableVal))
+        return false;
+    if (!Is<WritableStream>(writableVal)) {
+        ReportArgTypeError(cx, "ReadableStream.pipeThrough", "WritableStream", writableVal);
         return false;
     }
 
@@ -1783,6 +1791,10 @@ ReadableStream_pipeThrough(JSContext* cx, unsigned argc, Value* vp)
         preventCancel = ToBoolean(option);
         if (!GetProperty(cx, optionsVal, cx->names().signal, &signal))
             return false;
+        if (!signal.isUndefined() && !IsAbortSignal(signal)) {
+            ReportArgTypeError(cx, "ReadableStream.pipeThrough", "AbortSignal", signal);
+            return false;
+        }
     }
 
     Rooted<WritableStream*> writable(cx, &writableVal.toObject().as<WritableStream>());
@@ -1857,6 +1869,10 @@ ReadableStream_pipeTo(JSContext* cx, unsigned argc, Value* vp)
         preventCancel = ToBoolean(option);
         if (!GetProperty(cx, optionsVal, cx->names().signal, &signal))
             return ReturnPromiseRejectedWithPendingError(cx, args);
+        if (!signal.isUndefined() && !IsAbortSignal(signal)) {
+            ReportArgTypeError(cx, "ReadableStream.pipeTo", "AbortSignal", signal);
+            return ReturnPromiseRejectedWithPendingError(cx, args);
+        }
     }
 
     // Step 6: If ! IsReadableStreamLocked(this) is true, return a promise
@@ -2913,6 +2929,36 @@ CreateWritableStreamDefaultController(JSContext* cx, Handle<WritableStream*> str
     return controller;
 }
 
+WritableStream*
+WritableStream::create(JSContext* cx, HandleValue underlyingSink, HandleValue size,
+                       HandleValue highWaterMark)
+{
+    RootedObject proto(cx);
+    if (!GetBuiltinPrototype(cx, JSProto_WritableStream, &proto))
+        return nullptr;
+
+    Rooted<WritableStream*> stream(cx, NewObjectWithClassProto<WritableStream>(cx, proto));
+    if (!stream)
+        return nullptr;
+
+    SetWritableState(stream, WritableStream_Writable);
+    stream->setFixedSlot(WritableStreamSlot_StoredError, UndefinedValue());
+    stream->setFixedSlot(WritableStreamSlot_InFlightWriteRequest, UndefinedValue());
+    stream->setFixedSlot(WritableStreamSlot_CloseRequest, UndefinedValue());
+    stream->setFixedSlot(WritableStreamSlot_InFlightCloseRequest, UndefinedValue());
+    stream->setFixedSlot(WritableStreamSlot_PendingAbortRequest, UndefinedValue());
+    stream->setFixedSlot(WritableStreamSlot_Backpressure, BooleanValue(false));
+
+    RootedNativeObject writeRequests(cx, SetNewList(cx, stream, WritableStreamSlot_WriteRequests));
+    if (!writeRequests)
+        return nullptr;
+
+    if (!CreateWritableStreamDefaultController(cx, stream, underlyingSink, size, highWaterMark))
+        return nullptr;
+
+    return stream;
+}
+
 bool
 WritableStream::constructor(JSContext* cx, unsigned argc, Value* vp)
 {
@@ -2952,30 +2998,9 @@ WritableStream::constructor(JSContext* cx, unsigned argc, Value* vp)
     if (highWaterMark.isUndefined())
         highWaterMark.setInt32(1);
 
-    RootedObject proto(cx);
-    if (!GetBuiltinPrototype(cx, JSProto_WritableStream, &proto))
-        return false;
-
-    Rooted<WritableStream*> stream(cx, NewObjectWithClassProto<WritableStream>(cx, proto));
+    Rooted<WritableStream*> stream(cx, WritableStream::create(cx, underlyingSink, size,
+                                                              highWaterMark));
     if (!stream)
-        return false;
-
-    SetWritableState(stream, WritableStream_Writable);
-    stream->setFixedSlot(WritableStreamSlot_StoredError, UndefinedValue());
-    stream->setFixedSlot(WritableStreamSlot_InFlightWriteRequest, UndefinedValue());
-    stream->setFixedSlot(WritableStreamSlot_CloseRequest, UndefinedValue());
-    stream->setFixedSlot(WritableStreamSlot_InFlightCloseRequest, UndefinedValue());
-    stream->setFixedSlot(WritableStreamSlot_PendingAbortRequest, UndefinedValue());
-    stream->setFixedSlot(WritableStreamSlot_Backpressure, BooleanValue(false));
-
-    RootedNativeObject writeRequests(cx, SetNewList(cx, stream, WritableStreamSlot_WriteRequests));
-    if (!writeRequests)
-        return false;
-
-    RootedObject controller(cx);
-    controller = CreateWritableStreamDefaultController(cx, stream, underlyingSink, size,
-                                                       highWaterMark);
-    if (!controller)
         return false;
 
     args.rval().setObject(*stream);
@@ -5339,6 +5364,13 @@ VerifyControllerStateForClosing(JSContext* cx, HandleNativeObject controller)
     }
 
     return true;
+}
+
+MOZ_MUST_USE static bool
+ReadableStreamDefaultControllerCanCloseOrEnqueue(HandleNativeObject controller)
+{
+    return !(ControllerFlags(controller) & ControllerFlag_CloseRequested) &&
+           StreamFromController(controller)->readable();
 }
 
 // Streams spec, 3.8.4.2 close()
@@ -8343,3 +8375,995 @@ js::UnwrapReadableStream(JSObject* obj)
         return unwrapped->is<ReadableStream>() ? unwrapped : nullptr;
     return nullptr;
 }
+
+#define CLASS_SPEC(cls, nCtorArgs, nSlots, specFlags, classFlags, classOps) \
+const ClassSpec cls::classSpec_ = { \
+    GenericCreateConstructor<cls::constructor, nCtorArgs, gc::AllocKind::FUNCTION>, \
+    GenericCreatePrototype, \
+    nullptr, \
+    nullptr, \
+    cls##_methods, \
+    cls##_properties, \
+    nullptr, \
+    specFlags \
+}; \
+\
+const Class cls::class_ = { \
+    #cls, \
+    JSCLASS_HAS_RESERVED_SLOTS(nSlots) | \
+    JSCLASS_HAS_CACHED_PROTO(JSProto_##cls) | \
+    classFlags, \
+    classOps, \
+    &cls::classSpec_ \
+}; \
+\
+const Class cls::protoClass_ = { \
+    "object", \
+    JSCLASS_HAS_CACHED_PROTO(JSProto_##cls), \
+    JS_NULL_CLASS_OPS, \
+    &cls::classSpec_ \
+};
+
+namespace js {
+
+// ---------------------------------------------------------------------------
+// TransformStream
+// ---------------------------------------------------------------------------
+
+TransformStreamDefaultController*
+TransformStream::controller()
+{
+    return &getFixedSlot(Slot_Controller).toObject().as<TransformStreamDefaultController>();
+}
+
+bool
+TransformStreamDefaultController::constructor(JSContext* cx, unsigned argc, Value* vp)
+{
+    JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr, JSMSG_NOT_CONSTRUCTOR,
+                              "TransformStreamDefaultController");
+    return false;
+}
+
+static bool TransformStreamSetBackpressure(JSContext* cx, Handle<TransformStream*> stream,
+                                           bool backpressure);
+static bool TransformStreamError(JSContext* cx, Handle<TransformStream*> stream,
+                                 HandleValue error);
+
+TransformStream*
+TransformStream::create(JSContext* cx, HandleObject proto)
+{
+    Rooted<TransformStream*> stream(cx, NewObjectWithClassProto<TransformStream>(cx, proto));
+    if (!stream)
+        return nullptr;
+
+    stream->setFixedSlot(Slot_Flags, Int32Value(0));
+    stream->setFixedSlot(Slot_Readable, UndefinedValue());
+    stream->setFixedSlot(Slot_Writable, UndefinedValue());
+    stream->setFixedSlot(Slot_Controller, UndefinedValue());
+    stream->setFixedSlot(Slot_StartPromise, UndefinedValue());
+
+    Rooted<PromiseObject*> initialPromise(cx, PromiseObject::createSkippingExecutor(cx));
+    if (!initialPromise)
+        return nullptr;
+    stream->setFixedSlot(Slot_BackpressureChangePromise, ObjectValue(*initialPromise));
+
+    stream->setFlags(Flag_Backpressure);
+    return stream;
+}
+
+static bool
+TransformStreamSetBackpressure(JSContext* cx, Handle<TransformStream*> stream, bool backpressure)
+{
+    MOZ_ASSERT(stream->backpressure() != backpressure);
+
+    if (stream->hasBackpressureChangePromise()) {
+        Rooted<PromiseObject*> change(cx, stream->backpressureChangePromise());
+        if (!PromiseObject::resolve(cx, change, UndefinedHandleValue))
+            return false;
+    }
+
+    Rooted<PromiseObject*> next(cx, PromiseObject::createSkippingExecutor(cx));
+    if (!next)
+        return false;
+    stream->setFixedSlot(TransformStream::Slot_BackpressureChangePromise, ObjectValue(*next));
+
+    if (backpressure)
+        stream->setBackpressure();
+    else
+        stream->clearBackpressure();
+    return true;
+}
+
+MOZ_MUST_USE static bool
+TransformStreamDefaultControllerClearAlgorithms(JSContext* cx,
+                                                Handle<TransformStreamDefaultController*> controller)
+{
+    controller->setFixedSlot(TransformStreamDefaultController::Slot_TransformAlgorithm,
+                             UndefinedValue());
+    controller->setFixedSlot(TransformStreamDefaultController::Slot_FlushAlgorithm,
+                             UndefinedValue());
+    controller->setFixedSlot(TransformStreamDefaultController::Slot_SizeAlgorithm,
+                             UndefinedValue());
+    return true;
+}
+
+MOZ_MUST_USE static bool
+TransformStreamErrorWritableAndUnblockWrite(JSContext* cx, Handle<TransformStream*> stream,
+                                            HandleValue error)
+{
+    Rooted<TransformStreamDefaultController*> controller(cx, stream->controller());
+    if (!TransformStreamDefaultControllerClearAlgorithms(cx, controller))
+        return false;
+
+    Rooted<WritableStream*> writable(cx, stream->writable());
+    if (writable->writable()) {
+        Rooted<WritableStreamDefaultController*> writableController(cx);
+        writableController = WritableControllerFromStream(writable);
+        if (!WritableStreamDefaultControllerError(cx, writableController, error))
+            return false;
+    }
+
+    if (stream->backpressure())
+        return TransformStreamSetBackpressure(cx, stream, false);
+    return true;
+}
+
+MOZ_MUST_USE static bool
+TransformStreamError(JSContext* cx, Handle<TransformStream*> stream, HandleValue error)
+{
+    Rooted<ReadableStream*> readable(cx, stream->readable());
+    if (readable->readable()) {
+        RootedNativeObject readableController(cx, ControllerFromStream(readable));
+        if (!ReadableStreamControllerError(cx, readableController, error))
+            return false;
+    }
+    return TransformStreamErrorWritableAndUnblockWrite(cx, stream, error);
+}
+
+static bool
+TransformStreamControllerTransformRejectedHandler(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    Rooted<TransformStreamDefaultController*> controller(cx);
+    controller = TargetFromHandler<TransformStreamDefaultController>(args.callee());
+    Rooted<TransformStream*> stream(cx, controller->stream());
+    if (!TransformStreamError(cx, stream, args.get(0)))
+        return false;
+    JS_SetPendingException(cx, args.get(0));
+    return false;
+}
+
+MOZ_MUST_USE static JSObject*
+TransformStreamDefaultControllerPerformTransform(JSContext* cx,
+                                                 Handle<TransformStreamDefaultController*> controller,
+                                                 HandleValue chunk)
+{
+    RootedObject transformPromise(cx);
+    RootedValue transformAlgorithm(cx, controller->transformAlgorithm());
+    if (!transformAlgorithm.isObject()) {
+        JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
+                                  JSMSG_TRANSFORMSTREAM_NO_LONGER_USABLE);
+        transformPromise = PromiseRejectedWithPendingError(cx);
+    } else {
+        RootedValue transformerVal(cx, controller->transformer());
+        RootedValue controllerVal(cx, ObjectValue(*controller));
+        RootedValue rval(cx);
+        if (!Call(cx, transformAlgorithm, transformerVal, chunk, controllerVal, &rval))
+            transformPromise = PromiseRejectedWithPendingError(cx);
+        else
+            transformPromise = PromiseObject::unforgeableResolve(cx, rval);
+    }
+    if (!transformPromise)
+        return nullptr;
+    RootedObject onRejected(cx, NewHandler(cx, TransformStreamControllerTransformRejectedHandler,
+                                          controller));
+    if (!onRejected)
+        return nullptr;
+    if (!JS::AddPromiseReactions(cx, transformPromise, nullptr, onRejected))
+        return nullptr;
+    return transformPromise;
+}
+
+MOZ_MUST_USE static JSObject*
+TransformStreamDefaultControllerPerformFlush(JSContext* cx,
+                                             Handle<TransformStreamDefaultController*> controller)
+{
+    RootedObject flushPromise(cx);
+    RootedValue flushAlgorithm(cx, controller->flushAlgorithm());
+    if (!flushAlgorithm.isObject()) {
+        flushPromise = PromiseObject::unforgeableResolve(cx, UndefinedHandleValue);
+    } else {
+        RootedValue transformerVal(cx, controller->transformer());
+        RootedValue controllerVal(cx, ObjectValue(*controller));
+        RootedValue rval(cx);
+        if (!Call(cx, flushAlgorithm, transformerVal, controllerVal, &rval))
+            flushPromise = PromiseRejectedWithPendingError(cx);
+        else
+            flushPromise = PromiseObject::unforgeableResolve(cx, rval);
+    }
+    if (!flushPromise)
+        return nullptr;
+
+    RootedObject onRejected(cx, NewHandler(cx, TransformStreamControllerTransformRejectedHandler,
+                                          controller));
+    if (!onRejected)
+        return nullptr;
+    if (!JS::AddPromiseReactions(cx, flushPromise, nullptr, onRejected))
+        return nullptr;
+    return flushPromise;
+}
+
+
+static bool
+TransformStreamDefaultControllerEnqueue(JSContext* cx,
+                                        Handle<TransformStreamDefaultController*> controller,
+                                        HandleValue chunk);
+
+static bool
+TransformStreamDefaultTransformAlgorithm(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    Rooted<TransformStreamDefaultController*> controller(
+        cx, TargetFromHandler<TransformStreamDefaultController>(args.callee()));
+    if (!TransformStreamDefaultControllerEnqueue(cx, controller, args.get(0)))
+        return false;
+    args.rval().setUndefined();
+    return true;
+}
+
+MOZ_MUST_USE static bool
+TransformStreamDefaultControllerEnqueue(JSContext* cx,
+                                        Handle<TransformStreamDefaultController*> controller,
+                                        HandleValue chunk)
+{
+    Rooted<TransformStream*> stream(cx, controller->stream());
+    Rooted<ReadableStream*> readable(cx, stream->readable());
+    RootedNativeObject readableController(cx, ControllerFromStream(readable));
+
+    if (!ReadableStreamDefaultControllerCanCloseOrEnqueue(readableController)) {
+        JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
+                                  JSMSG_TRANSFORMSTREAM_ALREADY_CLOSED);
+        return false;
+    }
+
+    Rooted<ReadableStreamDefaultController*> defaultController(cx);
+    defaultController = &readableController->as<ReadableStreamDefaultController>();
+    if (!ReadableStreamDefaultControllerEnqueue(cx, defaultController, chunk)) {
+        RootedValue exn(cx);
+        if (!GetAndClearException(cx, &exn))
+            return false;
+        if (!TransformStreamErrorWritableAndUnblockWrite(cx, stream, exn))
+            return false;
+        RootedValue storedError(cx, readable->getFixedSlot(StreamSlot_StoredError));
+        JS_SetPendingException(cx, storedError);
+        return false;
+    }
+
+    bool backpressure = !ReadableStreamControllerShouldCallPull(defaultController);
+
+    if (backpressure != stream->backpressure()) {
+        MOZ_ASSERT(backpressure);
+        if (!TransformStreamSetBackpressure(cx, stream, true))
+            return false;
+    }
+
+    return true;
+}
+
+MOZ_MUST_USE static bool
+TransformStreamDefaultControllerTerminate(JSContext* cx,
+                                          Handle<TransformStreamDefaultController*> controller)
+{
+    Rooted<TransformStream*> stream(cx, controller->stream());
+    Rooted<ReadableStream*> readable(cx, stream->readable());
+    RootedNativeObject readableController(cx, ControllerFromStream(readable));
+    if (ReadableStreamDefaultControllerCanCloseOrEnqueue(readableController)) {
+        Rooted<ReadableStreamDefaultController*> defaultController(cx);
+        defaultController = &readableController->as<ReadableStreamDefaultController>();
+        if (!ReadableStreamDefaultControllerClose(cx, defaultController))
+            return false;
+    }
+
+    JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr, JSMSG_TRANSFORMSTREAM_NO_LONGER_USABLE);
+    RootedValue error(cx);
+    if (!GetAndClearException(cx, &error))
+        return false;
+    return TransformStreamErrorWritableAndUnblockWrite(cx, stream, error);
+}
+
+static bool
+TransformStreamSinkWriteBackpressureHandler(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    Rooted<TransformStreamDefaultController*> controller(cx);
+    controller = TargetFromHandler<TransformStreamDefaultController>(args.callee());
+    Rooted<TransformStream*> stream(cx, controller->stream());
+
+    Rooted<WritableStream*> writable(cx, stream->writable());
+    if (writable->erroring()) {
+        RootedValue storedError(cx, writable->getFixedSlot(WritableStreamSlot_StoredError));
+        JS_SetPendingException(cx, storedError);
+        return false;
+    }
+
+    RootedValue chunk(cx, controller->pendingChunk());
+    RootedObject transformPromise(cx,
+        TransformStreamDefaultControllerPerformTransform(cx, controller, chunk));
+    if (!transformPromise)
+        return false;
+    args.rval().setObject(*transformPromise);
+    return true;
+}
+
+static bool
+TransformStreamSinkWriteStartRejectedHandler(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    Rooted<TransformStreamDefaultController*> controller(
+        cx, TargetFromHandler<TransformStreamDefaultController>(args.callee()));
+    Rooted<TransformStream*> stream(cx, controller->stream());
+    Rooted<WritableStream*> writable(cx, stream->writable());
+
+    if (writable->erroring() || writable->errored()) {
+        RootedValue storedError(cx, writable->getFixedSlot(StreamSlot_StoredError));
+        cx->setPendingException(storedError, nullptr);
+        return false;
+    }
+
+    cx->setPendingException(args.get(0), nullptr);
+    return false;
+}
+
+static bool
+TransformStreamSinkStartFulfilledHandler(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    Rooted<TransformStreamDefaultController*> controller(
+        cx, TargetFromHandler<TransformStreamDefaultController>(args.callee()));
+    Rooted<TransformStream*> stream(cx, controller->stream());
+    stream->clearStartPromise();
+
+    Rooted<WritableStream*> writable(cx, stream->writable());
+    if (writable->erroring()) {
+        RootedValue storedError(cx, writable->getFixedSlot(WritableStreamSlot_StoredError));
+        JS_SetPendingException(cx, storedError);
+        return false;
+    }
+
+    RootedValue chunk(cx, controller->pendingChunk());
+    if (stream->backpressure()) {
+        RootedObject changePromise(cx, stream->backpressureChangePromise());
+        RootedObject onFulfilled(cx,
+            NewHandler(cx, TransformStreamSinkWriteBackpressureHandler, controller));
+        if (!onFulfilled)
+            return false;
+        RootedObject result(cx,
+            JS::CallOriginalPromiseThen(cx, changePromise, onFulfilled, nullptr));
+        if (!result)
+            return false;
+        args.rval().setObject(*result);
+        return true;
+    }
+
+    RootedObject transformPromise(cx,
+        TransformStreamDefaultControllerPerformTransform(cx, controller, chunk));
+    if (!transformPromise)
+        return false;
+    args.rval().setObject(*transformPromise);
+    return true;
+}
+
+static bool
+TransformStreamDefaultSinkWriteAlgorithm(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    Rooted<TransformStream*> stream(cx, TargetFromHandler<TransformStream>(args.callee()));
+    RootedValue chunk(cx, args.get(0));
+    Rooted<TransformStreamDefaultController*> controller(cx, stream->controller());
+
+    // Writes must not run before start() has settled.
+    if (stream->hasStartPromise() &&
+        stream->startPromise()->state() == JS::PromiseState::Pending) {
+        controller->setPendingChunk(chunk);
+        RootedObject onFulfilled(cx,
+            NewHandler(cx, TransformStreamSinkStartFulfilledHandler, controller));
+        if (!onFulfilled)
+            return false;
+        RootedObject startPromise(cx, stream->startPromise());
+        if (!startPromise)
+            return false;
+    RootedObject onRejected(cx,
+        NewHandler(cx, TransformStreamSinkWriteStartRejectedHandler, controller));
+    if (!onRejected)
+        return false;
+    RootedObject result(cx,
+        JS::CallOriginalPromiseThen(cx, startPromise, onFulfilled, onRejected));
+        if (!result)
+            return false;
+        args.rval().setObject(*result);
+        return true;
+    }
+
+    if (!stream->backpressure()) {
+        RootedObject transformPromise(cx,
+            TransformStreamDefaultControllerPerformTransform(cx, controller, chunk));
+        if (!transformPromise)
+            return false;
+        args.rval().setObject(*transformPromise);
+        return true;
+    }
+
+    controller->setPendingChunk(chunk);
+
+    RootedObject changePromise(cx, stream->backpressureChangePromise());
+    if (!changePromise) {
+        RootedObject fresh(cx, PromiseObject::createSkippingExecutor(cx));
+        if (!fresh)
+            return false;
+        stream->setFixedSlot(TransformStream::Slot_BackpressureChangePromise,
+                             ObjectValue(*fresh));
+        changePromise = fresh;
+    }
+
+    RootedObject onFulfilled(cx, NewHandler(cx, TransformStreamSinkWriteBackpressureHandler,
+                                           controller));
+    if (!onFulfilled)
+        return false;
+
+    RootedObject result(cx, JS::CallOriginalPromiseThen(cx, changePromise, onFulfilled, nullptr));
+    if (!result)
+        return false;
+    args.rval().setObject(*result);
+    return true;
+}
+
+static bool
+TransformStreamDefaultSinkAbortAlgorithm(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    Rooted<TransformStream*> stream(cx, TargetFromHandler<TransformStream>(args.callee()));
+    if (!TransformStreamError(cx, stream, args.get(0)))
+        return false;
+    args.rval().setUndefined();
+    return true;
+}
+
+static bool
+TransformStreamFlushRejectedHandler(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    Rooted<TransformStreamDefaultController*> controller(cx);
+    controller = TargetFromHandler<TransformStreamDefaultController>(args.callee());
+    Rooted<TransformStream*> stream(cx, controller->stream());
+    if (!TransformStreamError(cx, stream, args.get(0)))
+        return false;
+    JS_SetPendingException(cx, args.get(0));
+    return false;
+}
+
+static bool
+TransformStreamFlushFulfilledHandler(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    Rooted<TransformStreamDefaultController*> controller(cx);
+    controller = TargetFromHandler<TransformStreamDefaultController>(args.callee());
+    Rooted<TransformStream*> stream(cx, controller->stream());
+
+    Rooted<ReadableStream*> readable(cx, stream->readable());
+    if (readable->errored()) {
+        RootedValue storedError(cx, readable->getFixedSlot(StreamSlot_StoredError));
+        JS_SetPendingException(cx, storedError);
+        return false;
+    }
+
+    if (!TransformStreamDefaultControllerTerminate(cx, controller))
+        return false;
+    args.rval().setUndefined();
+    return true;
+}
+
+static bool
+TransformStreamDefaultSinkCloseAlgorithm(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    Rooted<TransformStream*> stream(cx, TargetFromHandler<TransformStream>(args.callee()));
+    Rooted<TransformStreamDefaultController*> controller(cx, stream->controller());
+
+    RootedObject flushPromise(cx, TransformStreamDefaultControllerPerformFlush(cx, controller));
+    if (!flushPromise)
+        return false;
+
+    RootedObject onFulfilled(cx, NewHandler(cx, TransformStreamFlushFulfilledHandler, controller));
+    if (!onFulfilled)
+        return false;
+    RootedObject onRejected(cx, NewHandler(cx, TransformStreamFlushRejectedHandler, controller));
+    if (!onRejected)
+        return false;
+    RootedObject result(cx, JS::CallOriginalPromiseThen(cx, flushPromise, onFulfilled, onRejected));
+    if (!result)
+        return false;
+
+    args.rval().setObject(*result);
+    return true;
+}
+
+static bool
+TransformStreamDefaultSourcePullAlgorithm(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    Rooted<TransformStream*> stream(cx, TargetFromHandler<TransformStream>(args.callee()));
+    MOZ_ASSERT(stream->backpressure());
+
+    RootedObject changePromise(cx, stream->backpressureChangePromise());
+    if (!stream->backpressure()) {
+        args.rval().setObject(*changePromise);
+        return true;
+    }
+    if (!TransformStreamSetBackpressure(cx, stream, false))
+        return false;
+    args.rval().setObject(*changePromise);
+    return true;
+}
+
+static bool
+TransformStreamCancelFulfilledHandler(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    Rooted<TransformStreamDefaultController*> controller(
+        cx, TargetFromHandler<TransformStreamDefaultController>(args.callee()));
+    Rooted<TransformStream*> stream(cx, controller->stream());
+    Rooted<PromiseObject*> finishPromise(cx, controller->finishPromise());
+
+    RootedValue reason(cx, controller->pendingChunk());
+    if (!TransformStreamErrorWritableAndUnblockWrite(cx, stream, reason))
+        return false;
+    if (!PromiseObject::resolve(cx, finishPromise, UndefinedHandleValue))
+        return false;
+
+    args.rval().setUndefined();
+    return true;
+}
+
+static bool
+TransformStreamCancelRejectedHandler(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    Rooted<TransformStreamDefaultController*> controller(
+        cx, TargetFromHandler<TransformStreamDefaultController>(args.callee()));
+    Rooted<TransformStream*> stream(cx, controller->stream());
+    Rooted<PromiseObject*> finishPromise(cx, controller->finishPromise());
+    RootedValue r(cx, args.get(0));
+
+    if (!TransformStreamErrorWritableAndUnblockWrite(cx, stream, r))
+        return false;
+    if (!PromiseObject::reject(cx, finishPromise, r))
+        return false;
+    args.rval().setUndefined();
+    return true;
+}
+
+static bool
+TransformStreamDefaultSourceCancelAlgorithm(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    Rooted<TransformStream*> stream(cx, TargetFromHandler<TransformStream>(args.callee()));
+    Rooted<TransformStreamDefaultController*> controller(cx, stream->controller());
+    RootedValue reason(cx, args.get(0));
+
+    if (controller->hasFinishPromise()) {
+        args.rval().setObject(*controller->finishPromise());
+        return true;
+    }
+
+    Rooted<PromiseObject*> finishPromise(cx, PromiseObject::createSkippingExecutor(cx));
+    if (!finishPromise)
+        return false;
+    RootedValue finishPromiseVal(cx, ObjectValue(*finishPromise));
+    controller->setFinishPromise(finishPromiseVal);
+    controller->setPendingChunk(reason);
+
+    RootedValue cancelAlgorithm(cx, controller->cancelAlgorithm());
+    RootedObject cancelPromise(cx);
+    if (cancelAlgorithm.isObject()) {
+        RootedValue transformerVal(cx, controller->transformer());
+        RootedValue rval(cx);
+        if (!Call(cx, cancelAlgorithm, transformerVal, reason, &rval))
+            return false;
+        cancelPromise = PromiseObject::unforgeableResolve(cx, rval);
+    } else {
+        cancelPromise = PromiseObject::unforgeableResolve(cx, UndefinedHandleValue);
+    }
+    if (!cancelPromise)
+        return false;
+
+    if (!TransformStreamDefaultControllerClearAlgorithms(cx, controller))
+        return false;
+
+    RootedObject onFulfilled(cx, NewHandler(cx, TransformStreamCancelFulfilledHandler, controller));
+    if (!onFulfilled)
+        return false;
+    RootedObject onRejected(cx, NewHandler(cx, TransformStreamCancelRejectedHandler, controller));
+    if (!onRejected)
+        return false;
+    if (!JS::AddPromiseReactions(cx, cancelPromise, onFulfilled, onRejected))
+        return false;
+
+    args.rval().setObject(*finishPromise);
+    return true;
+}
+
+static bool
+TransformStreamNoopAlgorithm(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    args.rval().setUndefined();
+    return true;
+}
+
+MOZ_MUST_USE static bool
+TransformStreamDefineAlgorithm(JSContext* cx, HandleObject holder, HandlePropertyName name,
+                               JSNative fn, HandleObject target)
+{
+    RootedObject handler(cx, NewHandler(cx, fn, target));
+    if (!handler)
+        return false;
+    RootedValue handlerVal(cx, ObjectValue(*handler));
+    RootedId id(cx, NameToId(name));
+    return JS_DefinePropertyById(cx, holder, id, handlerVal,
+                                 JSPROP_READONLY | JSPROP_ENUMERATE);
+}
+
+static bool
+TransformStreamDefaultController_enqueue_impl(JSContext* cx, const CallArgs& args)
+{
+    Rooted<TransformStreamDefaultController*> controller(cx);
+    controller = &args.thisv().toObject().as<TransformStreamDefaultController>();
+    if (!TransformStreamDefaultControllerEnqueue(cx, controller, args.get(0)))
+        return false;
+    args.rval().setUndefined();
+    return true;
+}
+
+static bool
+TransformStreamDefaultController_enqueue(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    return CallNonGenericMethod<Is<TransformStreamDefaultController>,
+                                TransformStreamDefaultController_enqueue_impl>(cx, args);
+}
+
+static bool
+TransformStreamDefaultController_terminate_impl(JSContext* cx, const CallArgs& args)
+{
+    Rooted<TransformStreamDefaultController*> controller(cx);
+    controller = &args.thisv().toObject().as<TransformStreamDefaultController>();
+    if (!TransformStreamDefaultControllerTerminate(cx, controller))
+        return false;
+    args.rval().setUndefined();
+    return true;
+}
+
+static bool
+TransformStreamDefaultController_terminate(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    return CallNonGenericMethod<Is<TransformStreamDefaultController>,
+                                TransformStreamDefaultController_terminate_impl>(cx, args);
+}
+
+static bool
+TransformStreamDefaultController_error_impl(JSContext* cx, const CallArgs& args)
+{
+    Rooted<TransformStreamDefaultController*> controller(cx);
+    controller = &args.thisv().toObject().as<TransformStreamDefaultController>();
+    Rooted<TransformStream*> stream(cx, controller->stream());
+    if (!TransformStreamError(cx, stream, args.get(0)))
+        return false;
+    args.rval().setUndefined();
+    return true;
+}
+
+static bool
+TransformStreamDefaultController_error(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    return CallNonGenericMethod<Is<TransformStreamDefaultController>,
+                                TransformStreamDefaultController_error_impl>(cx, args);
+}
+
+static bool
+TransformStreamDefaultController_desiredSize_impl(JSContext* cx, const CallArgs& args)
+{
+    Rooted<TransformStreamDefaultController*> controller(cx);
+    controller = &args.thisv().toObject().as<TransformStreamDefaultController>();
+    Rooted<TransformStream*> stream(cx, controller->stream());
+
+    if (stream->backpressure()) {
+        args.rval().setInt32(0);
+        return true;
+    }
+
+    Rooted<ReadableStream*> readable(cx, stream->readable());
+    RootedNativeObject readableController(cx, ControllerFromStream(readable));
+    args.rval().setNumber(ReadableStreamControllerGetDesiredSizeUnchecked(readableController));
+    return true;
+}
+
+static bool
+TransformStreamDefaultController_desiredSize(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    return CallNonGenericMethod<Is<TransformStreamDefaultController>,
+                                TransformStreamDefaultController_desiredSize_impl>(cx, args);
+}
+
+static bool
+TransformStreamStartRejectedHandler(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    Rooted<TransformStreamDefaultController*> controller(cx);
+    controller = TargetFromHandler<TransformStreamDefaultController>(args.callee());
+    Rooted<TransformStream*> stream(cx, controller->stream());
+    if (!TransformStreamError(cx, stream, args.get(0)))
+        return false;
+    args.rval().setUndefined();
+    return true;
+}
+
+bool
+TransformStream::constructor(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    if (!ThrowIfNotConstructing(cx, args, "TransformStream"))
+        return false;
+
+    RootedValue transformer(cx, args.get(0));
+    if (!transformer.isObject()) {
+        if (transformer.isUndefined() || transformer.isNull()) {
+            RootedObject empty(cx, NewObjectWithNullTaggedProto<PlainObject>(cx));
+            if (!empty)
+                return false;
+            transformer.setObject(*empty);
+        } else {
+            ReportArgTypeError(cx, "TransformStream", "object", transformer);
+            return false;
+        }
+    }
+
+    RootedValue readableTypeVal(cx);
+    if (!GetProperty(cx, transformer, cx->names().readableType, &readableTypeVal))
+        return false;
+    if (!readableTypeVal.isUndefined()) {
+        JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
+                                  JSMSG_TRANSFORMSTREAM_BAD_READABLETYPE);
+        return false;
+    }
+    RootedValue writableTypeVal(cx);
+    if (!GetProperty(cx, transformer, cx->names().writableType, &writableTypeVal))
+        return false;
+    if (!writableTypeVal.isUndefined()) {
+        JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
+                                  JSMSG_TRANSFORMSTREAM_BAD_WRITABLETYPE);
+        return false;
+    }
+
+    HandleValue writableStrategyVal = args.get(1);
+    HandleValue readableStrategyVal = args.get(2);
+
+    RootedValue writableSize(cx);
+    RootedValue writableHWM(cx);
+    if (IsDictionaryArg(writableStrategyVal)) {
+        if (!GetProperty(cx, writableStrategyVal, cx->names().size, &writableSize))
+            return false;
+        if (!GetProperty(cx, writableStrategyVal, cx->names().highWaterMark, &writableHWM))
+            return false;
+    }
+    if (writableHWM.isUndefined())
+        writableHWM.setInt32(1);
+
+    RootedValue readableSize(cx);
+    RootedValue readableHWM(cx);
+    if (IsDictionaryArg(readableStrategyVal)) {
+        if (!GetProperty(cx, readableStrategyVal, cx->names().size, &readableSize))
+            return false;
+        if (!GetProperty(cx, readableStrategyVal, cx->names().highWaterMark, &readableHWM))
+            return false;
+    }
+    if (readableHWM.isUndefined())
+        readableHWM.setInt32(0);
+
+    RootedObject newTarget(cx, &args.newTarget().toObject());
+    RootedObject proto(cx);
+    if (!GetPrototypeFromConstructor(cx, newTarget, &proto))
+        return false;
+    Rooted<TransformStream*> stream(cx, TransformStream::create(cx, proto));
+    if (!stream)
+        return false;
+    args.rval().setObject(*stream);
+
+    RootedObject self(cx, stream);
+
+    RootedObject writableSink(cx, NewObjectWithNullTaggedProto<PlainObject>(cx));
+    if (!writableSink)
+        return false;
+    if (!TransformStreamDefineAlgorithm(cx, writableSink, cx->names().start,
+                                        TransformStreamNoopAlgorithm, self))
+        return false;
+    if (!TransformStreamDefineAlgorithm(cx, writableSink, cx->names().write,
+                                        TransformStreamDefaultSinkWriteAlgorithm, self))
+        return false;
+    if (!TransformStreamDefineAlgorithm(cx, writableSink, cx->names().close,
+                                        TransformStreamDefaultSinkCloseAlgorithm, self))
+        return false;
+    if (!TransformStreamDefineAlgorithm(cx, writableSink, cx->names().abort,
+                                        TransformStreamDefaultSinkAbortAlgorithm, self))
+        return false;
+
+    RootedValue writableSinkVal(cx, ObjectValue(*writableSink));
+    Rooted<WritableStream*> writable(cx, WritableStream::create(cx, writableSinkVal, writableSize,
+                                                               writableHWM));
+    if (!writable)
+        return false;
+    stream->setFixedSlot(TransformStream::Slot_Writable, ObjectValue(*writable));
+
+    RootedObject readableSource(cx, NewObjectWithNullTaggedProto<PlainObject>(cx));
+    if (!readableSource)
+        return false;
+    if (!TransformStreamDefineAlgorithm(cx, readableSource, cx->names().start,
+                                        TransformStreamNoopAlgorithm, self))
+        return false;
+    if (!TransformStreamDefineAlgorithm(cx, readableSource, cx->names().pull,
+                                        TransformStreamDefaultSourcePullAlgorithm, self))
+        return false;
+    if (!TransformStreamDefineAlgorithm(cx, readableSource, cx->names().cancel,
+                                        TransformStreamDefaultSourceCancelAlgorithm, self))
+        return false;
+
+    RootedValue readableSourceVal(cx, ObjectValue(*readableSource));
+    Rooted<ReadableStream*> readable(cx, ReadableStream::createDefaultStream(cx, readableSourceVal,
+                                                                            readableSize,
+                                                                            readableHWM));
+    if (!readable)
+        return false;
+    stream->setFixedSlot(TransformStream::Slot_Readable, ObjectValue(*readable));
+
+    RootedObject controllerProto(cx);
+    if (!GetBuiltinPrototype(cx, JSProto_TransformStreamDefaultController, &controllerProto))
+        return false;
+
+    Rooted<TransformStreamDefaultController*> controller(cx);
+    controller = NewObjectWithClassProto<TransformStreamDefaultController>(cx, controllerProto);
+    if (!controller)
+        return false;
+
+    controller->setFixedSlot(TransformStreamDefaultController::Slot_FinishPromise,
+                             UndefinedValue());
+    controller->setFixedSlot(TransformStreamDefaultController::Slot_CancelAlgorithm,
+                             UndefinedValue());
+    controller->setFixedSlot(TransformStreamDefaultController::Slot_Stream, ObjectValue(*stream));
+    controller->setFixedSlot(TransformStreamDefaultController::Slot_Transformer, transformer);
+    controller->setFixedSlot(TransformStreamDefaultController::Slot_TransformAlgorithm,
+                             UndefinedValue());
+    controller->setFixedSlot(TransformStreamDefaultController::Slot_FlushAlgorithm,
+                             UndefinedValue());
+    controller->setFixedSlot(TransformStreamDefaultController::Slot_SizeAlgorithm,
+                             UndefinedValue());
+    controller->setFixedSlot(TransformStreamDefaultController::Slot_PendingChunk,
+                             UndefinedValue());
+    stream->setFixedSlot(TransformStream::Slot_Controller, ObjectValue(*controller));
+
+    RootedValue transformVal(cx);
+    if (!GetProperty(cx, transformer, cx->names().transform, &transformVal))
+        return false;
+    if (transformVal.isObject()) {
+        controller->setFixedSlot(TransformStreamDefaultController::Slot_TransformAlgorithm,
+                                 transformVal);
+    } else {
+        RootedObject defaultTransform(cx,
+            NewHandler(cx, TransformStreamDefaultTransformAlgorithm, controller));
+        if (!defaultTransform)
+            return false;
+        controller->setFixedSlot(TransformStreamDefaultController::Slot_TransformAlgorithm,
+                                 ObjectValue(*defaultTransform));
+    }
+
+    RootedValue flushVal(cx);
+    if (!GetProperty(cx, transformer, cx->names().flush, &flushVal))
+        return false;
+    RootedValue cancelVal(cx);
+    if (!GetProperty(cx, transformer, cx->names().cancel, &cancelVal))
+        return false;
+    controller->setFixedSlot(TransformStreamDefaultController::Slot_CancelAlgorithm,
+                             cancelVal);
+
+    if (flushVal.isObject())
+        controller->setFixedSlot(TransformStreamDefaultController::Slot_FlushAlgorithm, flushVal);
+
+    RootedValue startVal(cx);
+    if (!GetProperty(cx, transformer, cx->names().start, &startVal))
+        return false;
+
+    RootedValue startResult(cx);
+    if (startVal.isObject()) {
+        RootedObject start(cx, &startVal.toObject());
+        RootedValue startFn(cx, ObjectValue(*start));
+        RootedValue controllerVal(cx, ObjectValue(*controller));
+        if (!Call(cx, startFn, transformer, controllerVal, &startResult))
+            return false;
+    }
+
+    RootedObject startPromise(cx, PromiseObject::unforgeableResolve(cx, startResult));
+    if (!startPromise)
+        return false;
+    if (startVal.isObject()) {
+        RootedValue startPromiseVal(cx, ObjectValue(*startPromise));
+        stream->setStartPromise(startPromiseVal);
+    }
+    RootedObject onRejected(cx, NewHandler(cx, TransformStreamStartRejectedHandler, controller));
+    if (!onRejected)
+        return false;
+    if (!JS::AddPromiseReactions(cx, startPromise, nullptr, onRejected))
+        return false;
+
+    args.rval().setObject(*stream);
+    return true;
+}
+
+static bool
+TransformStream_readable(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    if (!Is<TransformStream>(args.thisv())) {
+        ReportValueError3(cx, JSMSG_INCOMPATIBLE_PROTO, JSDVG_SEARCH_STACK, args.thisv(),
+                          nullptr, "get readable", "");
+        return false;
+    }
+    Rooted<TransformStream*> stream(cx, &args.thisv().toObject().as<TransformStream>());
+    args.rval().set(stream->getFixedSlot(TransformStream::Slot_Readable));
+    return true;
+}
+
+static bool
+TransformStream_writable(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    if (!Is<TransformStream>(args.thisv())) {
+        ReportValueError3(cx, JSMSG_INCOMPATIBLE_PROTO, JSDVG_SEARCH_STACK, args.thisv(),
+                          nullptr, "get writable", "");
+        return false;
+    }
+    Rooted<TransformStream*> stream(cx, &args.thisv().toObject().as<TransformStream>());
+    args.rval().set(stream->getFixedSlot(TransformStream::Slot_Writable));
+    return true;
+}
+
+static const JSPropertySpec TransformStream_properties[] = {
+    JS_PSG("readable", TransformStream_readable, 0),
+    JS_PSG("writable", TransformStream_writable, 0),
+    JS_PS_END
+};
+
+static const JSFunctionSpec TransformStream_methods[] = {
+    JS_FS_END
+};
+
+static const JSPropertySpec TransformStreamDefaultController_properties[] = {
+    JS_PSG("desiredSize", TransformStreamDefaultController_desiredSize, 0),
+    JS_PS_END
+};
+
+static const JSFunctionSpec TransformStreamDefaultController_methods[] = {
+    JS_FN("enqueue",   TransformStreamDefaultController_enqueue,   1, 0),
+    JS_FN("error",     TransformStreamDefaultController_error,     1, 0),
+    JS_FN("terminate", TransformStreamDefaultController_terminate, 0, 0),
+    JS_FS_END
+};
+
+CLASS_SPEC(TransformStream, 0, TransformStream::SlotCount, 0, 0, JS_NULL_CLASS_OPS);
+CLASS_SPEC(TransformStreamDefaultController, 0, TransformStreamDefaultController::SlotCount,
+           0, 0, JS_NULL_CLASS_OPS);
+
+
+} // namespace js
+
+#undef CLASS_SPEC
