@@ -22,6 +22,7 @@
 #include "frontend/SharedContext.h"
 #include "frontend/SyntaxParseHandler.h"
 #include "frontend/TokenStream.h"
+#include "frontend/PrivateName.h"
 #include "js/CompileOptions.h"
 
 namespace js {
@@ -92,9 +93,14 @@ class ParseContext : public Nestable<ParseContext>
     {
         FunctionBox* constructorBox;
 
+        // Private names declared in this class body. Linear scan; class
+        // bodies have few of these.
+        Vector<PrivateName> privateNames;
+
         explicit ClassStatement(ParseContext* pc)
           : Statement(pc, StatementKind::Class),
-            constructorBox(nullptr)
+            constructorBox(nullptr),
+            privateNames(pc->sc()->context)
         { }
     };
 
@@ -277,6 +283,11 @@ class ParseContext : public Nestable<ParseContext>
     // The innermost statement, i.e., top of the statement stack.
     Statement* innermostStatement_;
 
+    // The enclosing ParseContext, including when this one was pushed by a
+    // different parser (the syntax parser parsing a method body on behalf of
+    // the full parser, where Nestable's link is to the wrong stack).
+    ParseContext* privateNameOuter_ = nullptr;
+
     // The innermost scope, i.e., top of the scope stack.
     //
     // The outermost scope in the stack is usually varScope_. In the case of
@@ -396,6 +407,14 @@ class ParseContext : public Nestable<ParseContext>
 
     Statement* innermostStatement() {
         return innermostStatement_;
+    }
+
+    ParseContext* privateNameOuter() const {
+      return privateNameOuter_ ? privateNameOuter_ : enclosing();
+    }
+
+    void setPrivateNameOuter(ParseContext* outer) {
+        privateNameOuter_ = outer;
     }
 
     Scope* innermostScope() {
@@ -1613,6 +1632,7 @@ FOR_EACH_PARSENODE_SUBCLASS(DECLARE_TYPE)
 
     bool matchOrInsertSemicolonHelper(TokenStream::Modifier modifier);
     bool matchOrInsertSemicolonAfterExpression();
+    bool matchOrInsertSemicolonAfterClassField();
     bool matchOrInsertSemicolonAfterNonExpression();
 
   public:
@@ -1666,6 +1686,20 @@ FOR_EACH_PARSENODE_SUBCLASS(DECLARE_TYPE)
                       PropertyNameContext propertyNameContext,
                       const mozilla::Maybe<DeclarationKind>& maybeDecl, ListNodeType propList,
                       MutableHandleAtom propAtom);
+    // Innermost enclosing class body, looking out through nested functions.
+    ParseContext::ClassStatement* findEnclosingClassStatement(ParseContext* pc);
+    // Derived from the source offset of the first use, so it is stable across
+    // reparse: the full parse that replaces an aborted syntax parse mints the
+    // same atom instead of orphaning the first set.
+    bool newPrivateNameKey(JSAtom* atom, uint32_t offset, PropertyName** out);
+    // Declares `atom` in the innermost class body, minting a unique key.
+    // Returns a null PrivateName on error or with no enclosing class.
+    PrivateName declarePrivateName(JSAtom* atom);
+    // Resolves a private-name reference against the enclosing class bodies.
+    PrivateName lookupPrivateName(JSAtom* atom);
+    // Records how the declaration named by |key| was written and rejects a
+    // second one, except for a getter/setter pair.
+    bool notePrivateNameKind(PropertyName* key, PropertyType propType, uint32_t offset);
     Node propertyOrMethodName(YieldHandling yieldHandling,
                               PropertyNameContext propertyNameContext,
                               const mozilla::Maybe<DeclarationKind>& maybeDecl, ListNodeType propList,
