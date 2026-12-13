@@ -278,6 +278,30 @@ class TransformStreamDefaultController : public NativeObject
     static const Class protoClass_;
 };
 
+class CompressionStream : public NativeObject
+{
+  public:
+    TransformStream* transformStream() const;
+
+    static bool constructor(JSContext* cx, unsigned argc, Value* vp);
+    static const ClassSpec classSpec_;
+    static const Class class_;
+    static const ClassSpec protoClassSpec_;
+    static const Class protoClass_;
+};
+
+class DecompressionStream : public NativeObject
+{
+  public:
+    TransformStream* transformStream() const;
+
+    static bool constructor(JSContext* cx, unsigned argc, Value* vp);
+    static const ClassSpec classSpec_;
+    static const Class class_;
+    static const ClassSpec protoClassSpec_;
+    static const Class protoClass_;
+};
+
 class ByteLengthQueuingStrategy : public NativeObject
 {
   public:

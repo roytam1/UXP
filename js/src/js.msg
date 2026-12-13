@@ -401,6 +401,7 @@ MSG_DEF(JSMSG_WASM_BAD_TABLE_VALUE,    0, JSEXN_TYPEERR,     "can only assign We
 MSG_DEF(JSMSG_WASM_BAD_I64,            0, JSEXN_TYPEERR,     "cannot pass i64 to or from JS")
 MSG_DEF(JSMSG_WASM_NO_TRANSFER,        0, JSEXN_TYPEERR,     "cannot transfer WebAssembly/asm.js ArrayBuffer")
 MSG_DEF(JSMSG_WASM_TEXT_FAIL,          1, JSEXN_SYNTAXERR,   "wasm text error: {0}")
+MSG_DEF(JSMSG_WASM_NO_MAX_IF_SHARED,   0, JSEXN_TYPEERR,     "WebAssembly.Memory can only be shared if maximum is specified")
 
 // Proxy
 MSG_DEF(JSMSG_BAD_TRAP_RETURN_VALUE,   2, JSEXN_TYPEERR,"trap {1} for {0} returned a primitive value")
@@ -678,6 +679,10 @@ MSG_DEF(JSMSG_TRANSFORMSTREAM_ALREADY_CLOSED,            0, JSEXN_TYPEERR, "'Tra
 MSG_DEF(JSMSG_TRANSFORMSTREAM_NO_LONGER_USABLE,          0, JSEXN_TYPEERR, "'TransformStream' is no longer usable.")
 MSG_DEF(JSMSG_TRANSFORMSTREAM_BAD_READABLETYPE,          0, JSEXN_RANGEERR, "TransformStream: readableType is defined but not supported")
 MSG_DEF(JSMSG_TRANSFORMSTREAM_BAD_WRITABLETYPE,          0, JSEXN_RANGEERR, "TransformStream: writableType is defined but not supported")
+
+// CompressionStream
+MSG_DEF(JSMSG_COMPRESSIONSTREAM_BAD_FORMAT,              0, JSEXN_TYPEERR, "unsupported compression format")
+MSG_DEF(JSMSG_COMPRESSIONSTREAM_BAD_CHUNK,               0, JSEXN_TYPEERR, "chunk must be a non-shared ArrayBuffer or ArrayBufferView")
 
 // Other Stream-related
 MSG_DEF(JSMSG_STREAM_INVALID_HIGHWATERMARK,             0, JSEXN_RANGEERR, "'highWaterMark' must be a non-negative, non-NaN number.")

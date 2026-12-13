@@ -120,6 +120,8 @@ IF_SAB(real,imaginary)(Atomics, InitAtomicsClass, OCLASP(Atomics)) \
     real(WritableStreamDefaultController,      InitViaClassSpec, &js::WritableStreamDefaultController::class_) \
     real(TransformStream,                      InitViaClassSpec, &js::TransformStream::class_) \
     real(TransformStreamDefaultController,     InitViaClassSpec, &js::TransformStreamDefaultController::class_) \
+    real(CompressionStream,     InitViaClassSpec,       &js::CompressionStream::class_) \
+    real(DecompressionStream,   InitViaClassSpec,       &js::DecompressionStream::class_) \
     real(ByteLengthQueuingStrategy,           InitViaClassSpec, &js::ByteLengthQueuingStrategy::class_) \
     real(CountQueuingStrategy,  InitViaClassSpec,       &js::CountQueuingStrategy::class_) \
     real(WeakRef,               InitWeakRefClass,       OCLASP(WeakRef)) \

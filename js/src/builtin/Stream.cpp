@@ -11,11 +11,14 @@
 
 #include "gc/Heap.h"
 #include "vm/GlobalObject.h"
+#include "vm/SharedArrayObject.h"
 #include "vm/SelfHosting.h"
 
 #include "jsobjinlines.h"
 
 #include "vm/NativeObject-inl.h"
+
+#include "zlib.h"
 
 using namespace js;
 
@@ -1115,9 +1118,34 @@ class PipeToState : public NativeObject
     }
 };
 
+static void
+PipeToStateFinalize(FreeOp* fop, JSObject* obj)
+{
+    // No JSContext here, so a listener that was registered but never retracted
+    // stays on the signal and dies with it. Nulling the slots still stops a
+    // state that never reached PipeToFinalize from pinning the signal and the
+    // handler, and from pinning everything the other slots hold.
+    NativeObject* state = &obj->as<NativeObject>();
+    for (uint32_t i = 0; i < PipeToState::SlotCount; i++)
+        state->setFixedSlot(i, UndefinedValue());
+}
+
+static const ClassOps PipeToStateClassOps = {
+    nullptr, /* addProperty */
+    nullptr, /* delProperty */
+    nullptr, /* getProperty */
+    nullptr, /* setProperty */
+    nullptr, /* enumerate */
+    nullptr, /* resolve */
+    nullptr, /* mayResolve */
+    PipeToStateFinalize
+};
+
 const Class PipeToState::class_ = {
     "PipeToState",
-    JSCLASS_HAS_RESERVED_SLOTS(PipeToState::SlotCount)
+    JSCLASS_HAS_RESERVED_SLOTS(PipeToState::SlotCount) |
+    JSCLASS_FOREGROUND_FINALIZE,
+    &PipeToStateClassOps
 };
 
 #define CLASS_SPEC(cls, nCtorArgs, nSlots, specFlags, classFlags, classOps) \
@@ -3346,22 +3374,39 @@ PipeToClosedIgnoredHandler(JSContext* cx, unsigned argc, Value* vp)
     return true;
 }
 
+// Removes the abort listener and drops the state's references to the signal and
+// the handler. Idempotent, and safe to call when nothing was ever registered
+// (the already-aborted path in PipeToFollowSignal returns before adding one).
 [[nodiscard]] static bool
-PipeToFinalize(JSContext* cx, Handle<PipeToState*> state, HandleValue error, bool hasError)
+PipeToUnfollowSignal(JSContext* cx, Handle<PipeToState*> state)
 {
     RootedValue signal(cx, state->signal());
     RootedValue abortAlgorithm(cx, state->abortAlgorithm());
-    if (signal.isObject() && abortAlgorithm.isObject()) {
-        RootedValue removeListener(cx);
-        if (!GetProperty(cx, signal, cx->names().removeEventListener, &removeListener))
-            return false;
-        if (!removeListener.isUndefined()) {
-            RootedValue eventType(cx, StringValue(cx->names().abort));
-            RootedValue rval(cx);
-            if (!Call(cx, removeListener, signal, eventType, abortAlgorithm, &rval))
-                return false;
-        }
-    }
+
+    // Clear first: if removal runs JS that re-enters, the slots are already
+    // empty and a second call is a no-op rather than a double remove.
+    state->setFixedSlot(PipeToState::Slot_Signal, UndefinedValue());
+    state->setFixedSlot(PipeToState::Slot_AbortAlgorithm, UndefinedValue());
+
+    if (!signal.isObject() || !abortAlgorithm.isObject())
+        return true;
+
+    RootedValue removeListener(cx);
+    if (!GetProperty(cx, signal, cx->names().removeEventListener, &removeListener))
+        return false;
+    if (removeListener.isUndefined())
+        return true;
+
+    RootedValue eventType(cx, StringValue(cx->names().abort));
+    RootedValue rval(cx);
+    return Call(cx, removeListener, signal, eventType, abortAlgorithm, &rval);
+}
+
+[[nodiscard]] static bool
+PipeToFinalize(JSContext* cx, Handle<PipeToState*> state, HandleValue error, bool hasError)
+{
+    if (!PipeToUnfollowSignal(cx, state))
+        return false;
 
     Rooted<WritableStreamDefaultWriter*> writer(cx, state->writer());
     if (!writer->getFixedSlot(WritableWriterSlot_Stream).isUndefined()) {
@@ -3921,11 +3966,15 @@ ReadableStreamPipeTo(JSContext* cx, Handle<ReadableStream*> source, Handle<Writa
     if (!JS::AddPromiseReactions(cx, writerClosed, nullptr, onWriterClosedRejected))
         return nullptr;
 
-    if (!PipeToFollowSignal(cx, state, signal))
+    if (!PipeToFollowSignal(cx, state, signal) ||
+        (!state->shuttingDown() && !PipeToStep(cx, state))) {
+        // Either step can fail after the listener is registered, and on this
+        // path the promise is dropped rather than returned, so retract it
+        // here. A second exception from the removal replaces the first; both
+        // reject the call.
+        (void)PipeToUnfollowSignal(cx, state);
         return nullptr;
-
-    if (!state->shuttingDown() && !PipeToStep(cx, state))
-        return nullptr;
+    }
 
     return state->promise();
 }
@@ -4481,6 +4530,8 @@ ReadableStreamErrorInternal(JSContext* cx, Handle<ReadableStream*> stream, Handl
     Rooted<PromiseObject*> closedPromise(cx, &val.toObject().as<PromiseObject>());
     if (!PromiseObject::reject(cx, closedPromise, e))
         return false;
+    // Step 10: Set reader.[[closedPromise]].[[PromiseIsHandled]] to true.
+    MarkPromiseAsHandled(closedPromise);
 
     if (stream->mode() == JS::ReadableStreamMode::ExternalSource &&
         cx->runtime()->readableStreamErroredCallback)
@@ -5033,6 +5084,7 @@ ReadableStreamReaderGenericInitialize(JSContext* cx, HandleNativeObject reader,
         return false;
 
     reader->setFixedSlot(ReaderSlot_ClosedPromise, ObjectValue(*promise));
+    MarkPromiseAsHandled(&promise->as<PromiseObject>());
     return true;
 }
 
@@ -5068,6 +5120,7 @@ ReadableStreamReaderGenericRelease(JSContext* cx, HandleNativeObject reader)
         if (!closedPromise)
             return false;
         reader->setFixedSlot(ReaderSlot_ClosedPromise, ObjectValue(*closedPromise));
+        MarkPromiseAsHandled(&closedPromise->as<PromiseObject>());
     }
 
     // Step 5: Set reader.[[ownerReadableStream]].[[reader]] to undefined.
@@ -8559,9 +8612,7 @@ TransformStreamDefaultControllerPerformTransform(JSContext* cx,
                                           controller));
     if (!onRejected)
         return nullptr;
-    if (!JS::AddPromiseReactions(cx, transformPromise, nullptr, onRejected))
-        return nullptr;
-    return transformPromise;
+    return JS::CallOriginalPromiseThen(cx, transformPromise, nullptr, onRejected);
 }
 
 MOZ_MUST_USE static JSObject*
@@ -8588,9 +8639,7 @@ TransformStreamDefaultControllerPerformFlush(JSContext* cx,
                                           controller));
     if (!onRejected)
         return nullptr;
-    if (!JS::AddPromiseReactions(cx, flushPromise, nullptr, onRejected))
-        return nullptr;
-    return flushPromise;
+    return JS::CallOriginalPromiseThen(cx, flushPromise, nullptr, onRejected);
 }
 
 
@@ -9359,10 +9408,628 @@ static const JSFunctionSpec TransformStreamDefaultController_methods[] = {
     JS_FS_END
 };
 
+// Streams spec, 8.1. CompressionStream and 8.2. DecompressionStream.
+
+enum CompressionStreamSlots {
+    CompressionStreamSlot_TransformStream,
+    CompressionStreamSlot_ZStream,
+    CompressionStreamSlotCount
+};
+
+enum CompressionFormat {
+    Format_Deflate,
+    Format_DeflateRaw,
+    Format_Gzip
+};
+
+static int
+WindowBitsForFormat(uint32_t format)
+{
+    switch (format) {
+      case Format_Deflate:
+        return 15;
+      case Format_DeflateRaw:
+        return -15;
+      case Format_Gzip:
+        return 15 + 16;
+    }
+    MOZ_CRASH("unreachable");
+}
+
+static z_stream*
+GetZStream(JSObject* obj)
+{
+    Value slot = obj->as<NativeObject>().getFixedSlot(CompressionStreamSlot_ZStream);
+    if (slot.isUndefined())
+        return nullptr;
+    return static_cast<z_stream*>(slot.toPrivate());
+}
+
+static void
+ReleaseZStream(JSObject* obj, bool decompress)
+{
+    NativeObject& self = obj->as<NativeObject>();
+    z_stream* zs = GetZStream(obj);
+    if (!zs)
+        return;
+
+    self.setFixedSlot(CompressionStreamSlot_ZStream, PrivateValue(nullptr));
+    if (decompress)
+        inflateEnd(zs);
+    else
+        deflateEnd(zs);
+    js_delete(zs);
+}
+
+static void
+CompressionStreamFinalize(FreeOp* fop, JSObject* obj)
+{
+    ReleaseZStream(obj, false);
+}
+
+static void
+DecompressionStreamFinalize(FreeOp* fop, JSObject* obj)
+{
+    ReleaseZStream(obj, true);
+}
+
+static const ClassOps CompressionStreamClassOps = {
+    nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+    CompressionStreamFinalize, nullptr, nullptr, nullptr, nullptr
+};
+
+static const ClassOps DecompressionStreamClassOps = {
+    nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+    DecompressionStreamFinalize, nullptr, nullptr, nullptr, nullptr
+};
+
+// The transformer object handed to TransformStream. Its algorithms find the
+// owning CompressionStream/DecompressionStream through the function's reserved
+// slot, which survives `this` being rebound.
+static NativeObject*
+StreamFromAlgorithm(JSContext* cx, CallArgs& args)
+{
+    return &GetFunctionNativeReserved(&args.callee(), 0).toObject().as<NativeObject>();
+}
+
+static bool
+EnqueueCompressedChunk(JSContext* cx, HandleValue controllerVal, const uint8_t* bytes, size_t length)
+{
+    if (length == 0)
+        return true;
+
+    Rooted<TransformStreamDefaultController*> controller(
+        cx, &controllerVal.toObject().as<TransformStreamDefaultController>());
+
+    RootedObject view(cx, JS_NewUint8Array(cx, length));
+    if (!view)
+        return false;
+
+    {
+        JS::AutoCheckCannotGC noGC(cx);
+        bool sharedMemory;
+        void* data = JS_GetArrayBufferViewData(view, &sharedMemory, noGC);
+        memcpy(data, bytes, length);
+    }
+
+    RootedValue viewVal(cx, ObjectValue(*view));
+    return TransformStreamDefaultControllerEnqueue(cx, controller, viewVal);
+}
+
+// Steps shared by both transform algorithms: validate the chunk and copy its
+// bytes out, since enqueueing below can GC.
+[[nodiscard]] static bool
+CopyChunkBytes(JSContext* cx, HandleValue chunk, Vector<uint8_t>& bytes)
+{
+    if (!chunk.isObject()) {
+        JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
+                                  JSMSG_COMPRESSIONSTREAM_BAD_CHUNK);
+        return false;
+    }
+
+    RootedObject obj(cx, &chunk.toObject());
+    const uint8_t* data;
+    uint32_t length;
+
+    // SharedArrayBuffer memory can't be pinned for the duration of the
+    // transform, so the spec rejects it, and views over it.
+    if (obj->is<SharedArrayBufferObject>()) {
+        JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
+                                  JSMSG_COMPRESSIONSTREAM_BAD_CHUNK);
+        return false;
+    }
+
+    if (obj->is<ArrayBufferObject>()) {
+        if (JS_IsDetachedArrayBufferObject(obj)) {
+            JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
+                                      JSMSG_COMPRESSIONSTREAM_BAD_CHUNK);
+            return false;
+        }
+        ArrayBufferObject& buffer = obj->as<ArrayBufferObject>();
+        data = buffer.dataPointer();
+        length = buffer.byteLength();
+    } else if (obj->is<ArrayBufferViewObject>()) {
+        bool sharedMemory = false;
+        RootedObject buffer(cx, JS_GetArrayBufferViewBuffer(cx, obj, &sharedMemory));
+        if (!buffer)
+            return false;
+
+        // `sharedMemory` is not reliable here, so test the buffer itself.
+        if (sharedMemory || buffer->is<SharedArrayBufferObject>() ||
+            JS_IsDetachedArrayBufferObject(buffer)) {
+            JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
+                                      JSMSG_COMPRESSIONSTREAM_BAD_CHUNK);
+            return false;
+        }
+
+        JS::AutoCheckCannotGC noGC(cx);
+        data = static_cast<const uint8_t*>(JS_GetArrayBufferViewData(obj, &sharedMemory, noGC));
+        length = JS_GetArrayBufferViewByteLength(obj);
+        return bytes.append(data, length);
+    } else {
+        JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
+                                  JSMSG_COMPRESSIONSTREAM_BAD_CHUNK);
+        return false;
+    }
+
+    return bytes.append(data, length);
+}
+
+static bool
+CompressionTransformAlgorithm(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    RootedNativeObject self(cx, StreamFromAlgorithm(cx, args));
+    RootedValue controller(cx, args.get(1));
+
+    z_stream* zs = GetZStream(self);
+    if (!zs) {
+        JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
+                                  JSMSG_TRANSFORMSTREAM_NO_LONGER_USABLE);
+        return false;
+    }
+
+    RootedValue chunk(cx, args.get(0));
+    Vector<uint8_t> input(cx);
+    if (!CopyChunkBytes(cx, chunk, input))
+        return false;
+
+    uint8_t output[16384];
+    zs->next_in = input.begin();
+    zs->avail_in = input.length();
+
+    do {
+        zs->next_out = output;
+        zs->avail_out = sizeof(output);
+
+        int ret = deflate(zs, Z_NO_FLUSH);
+        if (ret == Z_STREAM_ERROR) {
+            JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
+                                      JSMSG_COMPRESSIONSTREAM_BAD_CHUNK);
+            return false;
+        }
+
+        size_t produced = sizeof(output) - zs->avail_out;
+        if (!EnqueueCompressedChunk(cx, controller, output, produced))
+            return false;
+    } while (zs->avail_in > 0);
+
+    args.rval().setUndefined();
+    return true;
+}
+
+static bool
+CompressionFlushAlgorithm(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    RootedObject self(cx, StreamFromAlgorithm(cx, args));
+    RootedValue controller(cx, args.get(0));
+
+    z_stream* zs = GetZStream(self);
+    if (!zs) {
+        args.rval().setUndefined();
+        return true;
+    }
+
+    uint8_t output[16384];
+    for (;;) {
+        zs->next_in = nullptr;
+        zs->avail_in = 0;
+        zs->next_out = output;
+        zs->avail_out = sizeof(output);
+
+        int ret = deflate(zs, Z_FINISH);
+        if (ret == Z_STREAM_ERROR) {
+            JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
+                                      JSMSG_COMPRESSIONSTREAM_BAD_CHUNK);
+            return false;
+        }
+
+        size_t produced = sizeof(output) - zs->avail_out;
+        if (!EnqueueCompressedChunk(cx, controller, output, produced))
+            return false;
+
+        if (ret == Z_STREAM_END)
+            break;
+    }
+
+    ReleaseZStream(self, false);
+    args.rval().setUndefined();
+    return true;
+}
+
+static bool
+DecompressionTransformAlgorithm(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    RootedObject self(cx, StreamFromAlgorithm(cx, args));
+    RootedValue controller(cx, args.get(1));
+
+    z_stream* zs = GetZStream(self);
+    if (!zs) {
+        JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
+                                  JSMSG_TRANSFORMSTREAM_NO_LONGER_USABLE);
+        return false;
+    }
+
+    RootedValue chunk(cx, args.get(0));
+    Vector<uint8_t> input(cx);
+    if (!CopyChunkBytes(cx, chunk, input))
+        return false;
+
+    uint8_t output[16384];
+    zs->next_in = input.begin();
+    zs->avail_in = input.length();
+
+    do {
+        zs->next_out = output;
+        zs->avail_out = sizeof(output);
+
+        int ret = inflate(zs, Z_NO_FLUSH);
+        if (ret == Z_STREAM_ERROR || ret == Z_DATA_ERROR || ret == Z_NEED_DICT) {
+            JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
+                                      JSMSG_COMPRESSIONSTREAM_BAD_CHUNK);
+            return false;
+        }
+
+        size_t produced = sizeof(output) - zs->avail_out;
+        if (!EnqueueCompressedChunk(cx, controller, output, produced))
+            return false;
+
+        if (ret == Z_STREAM_END) {
+            // Bytes past the end of the compressed stream are invalid.
+            if (zs->avail_in > 0) {
+                JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
+                                          JSMSG_COMPRESSIONSTREAM_BAD_CHUNK);
+                return false;
+            }
+            break;
+        }
+        // Only stop when nothing moved; otherwise keep feeding the remaining
+        // input instead of dropping it.
+        if (ret == Z_BUF_ERROR && produced == 0)
+            break;
+    } while (zs->avail_in > 0);
+
+    args.rval().setUndefined();
+    return true;
+}
+
+static bool
+DecompressionFlushAlgorithm(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    RootedObject self(cx, StreamFromAlgorithm(cx, args));
+    RootedValue controller(cx, args.get(0));
+
+    z_stream* zs = GetZStream(self);
+    if (!zs) {
+        args.rval().setUndefined();
+        return true;
+    }
+
+    bool ended = false;
+    uint8_t output[16384];
+    for (;;) {
+        zs->next_in = nullptr;
+        zs->avail_in = 0;
+        zs->next_out = output;
+        zs->avail_out = sizeof(output);
+
+        int ret = inflate(zs, Z_FINISH);
+        if (ret == Z_STREAM_ERROR || ret == Z_DATA_ERROR || ret == Z_NEED_DICT) {
+            JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
+                                      JSMSG_COMPRESSIONSTREAM_BAD_CHUNK);
+            return false;
+        }
+
+        size_t produced = sizeof(output) - zs->avail_out;
+        if (!EnqueueCompressedChunk(cx, controller, output, produced))
+            return false;
+
+        if (ret == Z_STREAM_END) {
+            ended = true;
+            break;
+        }
+        if (ret == Z_BUF_ERROR || produced == 0)
+            break;
+    }
+
+    // Truncated input never reaches the end of the stream. Trailing bytes are
+    // already rejected by the transform step as soon as the end marker is seen.
+    if (!ended) {
+        JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
+                                  JSMSG_COMPRESSIONSTREAM_BAD_CHUNK);
+        return false;
+    }
+
+    ReleaseZStream(self, true);
+    args.rval().setUndefined();
+    return true;
+}
+
+static bool
+CompressionCancelAlgorithm(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    RootedObject self(cx, StreamFromAlgorithm(cx, args));
+    ReleaseZStream(self, self->is<DecompressionStream>());
+    args.rval().setUndefined();
+    return true;
+}
+
+static bool
+DefineStreamAlgorithm(JSContext* cx, HandleObject transformer, const char* name,
+                      JSNative algorithm, unsigned nargs, HandleObject self)
+{
+    RootedObject fn(cx, NewFunctionWithReserved(cx, algorithm, nargs, 0, nullptr));
+    if (!fn)
+        return false;
+    SetFunctionNativeReserved(fn, 0, ObjectValue(*self));
+    RootedValue fnVal(cx, ObjectValue(*fn));
+    return JS_DefineProperty(cx, transformer, name, fnVal, JSPROP_ENUMERATE);
+}
+
+static bool
+CompressionStartAlgorithm(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    args.rval().setUndefined();
+    return true;
+}
+
+[[nodiscard]] static bool
+CompressionStreamConstruct(JSContext* cx, CallArgs& args, bool decompress)
+{
+    if (!ThrowIfNotConstructing(cx, args, decompress ? "DecompressionStream" : "CompressionStream"))
+        return false;
+
+    // Step: Let format be ? ToString(format).
+    RootedString formatString(cx, ToString<CanGC>(cx, args.get(0)));
+    if (!formatString)
+        return false;
+    RootedLinearString format(cx, formatString->ensureLinear(cx));
+    if (!format)
+        return false;
+
+    // Step: Let format be the result of getting a supported format from format.
+    uint32_t formatId;
+    if (StringEqualsAscii(format, "deflate"))
+        formatId = Format_Deflate;
+    else if (StringEqualsAscii(format, "deflate-raw"))
+        formatId = Format_DeflateRaw;
+    else if (StringEqualsAscii(format, "gzip"))
+        formatId = Format_Gzip;
+    else {
+        JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
+                                  JSMSG_COMPRESSIONSTREAM_BAD_FORMAT);
+        return false;
+    }
+
+    RootedObject proto(cx);
+    RootedObject newTarget(cx, &args.newTarget().toObject());
+    if (!GetPrototypeFromConstructor(cx, newTarget, &proto))
+        return false;
+
+    RootedNativeObject self(cx);
+    if (decompress)
+        self = NewObjectWithClassProto<DecompressionStream>(cx, proto);
+    else
+        self = NewObjectWithClassProto<CompressionStream>(cx, proto);
+    if (!self)
+        return false;
+
+    self->setFixedSlot(CompressionStreamSlot_TransformStream, UndefinedValue());
+    self->setFixedSlot(CompressionStreamSlot_ZStream, PrivateValue(nullptr));
+
+    z_stream* zs = js_new<z_stream>();
+    if (!zs)
+        return false;
+    memset(zs, 0, sizeof(z_stream));
+
+    int windowBits = WindowBitsForFormat(formatId);
+    int initResult = decompress
+                     ? inflateInit2(zs, windowBits)
+                     : deflateInit2(zs, Z_DEFAULT_COMPRESSION, Z_DEFLATED, windowBits, 8,
+                                    Z_DEFAULT_STRATEGY);
+    if (initResult != Z_OK) {
+        if (decompress)
+            inflateEnd(zs);
+        else
+            deflateEnd(zs);
+        js_delete(zs);
+        JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
+                                  JSMSG_COMPRESSIONSTREAM_BAD_FORMAT);
+        return false;
+    }
+
+    self->setFixedSlot(CompressionStreamSlot_ZStream, PrivateValue(zs));
+
+    RootedObject transformer(cx, NewObjectWithGivenProto<PlainObject>(cx, nullptr));
+    if (!transformer)
+        return false;
+    if (!DefineStreamAlgorithm(cx, transformer, "start", CompressionStartAlgorithm, 1, self))
+    {
+        return false;
+    }
+
+    if (!DefineStreamAlgorithm(cx, transformer, "transform",
+                               decompress ? DecompressionTransformAlgorithm
+                                          : CompressionTransformAlgorithm, 2, self))
+        return false;
+    if (!DefineStreamAlgorithm(cx, transformer, "flush",
+                               decompress ? DecompressionFlushAlgorithm
+                                          : CompressionFlushAlgorithm, 1, self))
+        return false;
+    if (!DefineStreamAlgorithm(cx, transformer, "cancel", CompressionCancelAlgorithm, 1, self))
+        return false;
+
+    RootedObject transformCtor(cx);
+    if (!JS_GetClassObject(cx, JSProto_TransformStream, &transformCtor))
+        return false;
+    RootedValue ctorVal(cx, ObjectValue(*transformCtor));
+
+    Value argv[3] = { ObjectValue(*transformer), UndefinedValue(), UndefinedValue() };
+    RootedObject streamObj(cx);
+    if (!JS::Construct(cx, ctorVal,
+                       JS::HandleValueArray::fromMarkedLocation(3, argv), &streamObj))
+        return false;
+
+    Rooted<TransformStream*> transformStream(cx, &streamObj->as<TransformStream>());
+    self->setFixedSlot(CompressionStreamSlot_TransformStream, ObjectValue(*transformStream));
+
+    args.rval().setObject(*self);
+    return true;
+}
+
+bool
+CompressionStream::constructor(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    return CompressionStreamConstruct(cx, args, false);
+}
+
+bool
+DecompressionStream::constructor(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    return CompressionStreamConstruct(cx, args, true);
+}
+
+TransformStream*
+CompressionStream::transformStream() const
+{
+    return &getFixedSlot(CompressionStreamSlot_TransformStream).toObject().as<TransformStream>();
+}
+
+TransformStream*
+DecompressionStream::transformStream() const
+{
+    return &getFixedSlot(CompressionStreamSlot_TransformStream)
+                .toObject().as<TransformStream>();
+}
+
+static bool
+CompressionStream_readable(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    if (!args.thisv().isObject() || !args.thisv().toObject().is<CompressionStream>()) {
+        ReportArgTypeError(cx, "get CompressionStream.readable", "CompressionStream", args.thisv());
+        return false;
+    }
+    Rooted<CompressionStream*> self(cx, &args.thisv().toObject().as<CompressionStream>());
+    if (!self->getFixedSlot(CompressionStreamSlot_TransformStream).isObject()) {
+        JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
+                                  JSMSG_TRANSFORMSTREAM_NO_LONGER_USABLE);
+        return false;
+    }
+    args.rval().setObject(*self->transformStream()->readable());
+    return true;
+}
+
+static bool
+CompressionStream_writable(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    if (!args.thisv().isObject() || !args.thisv().toObject().is<CompressionStream>()) {
+        ReportArgTypeError(cx, "get CompressionStream.writable", "CompressionStream", args.thisv());
+        return false;
+    }
+    Rooted<CompressionStream*> self(cx, &args.thisv().toObject().as<CompressionStream>());
+    if (!self->getFixedSlot(CompressionStreamSlot_TransformStream).isObject()) {
+        JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
+                                  JSMSG_TRANSFORMSTREAM_NO_LONGER_USABLE);
+        return false;
+    }
+    args.rval().setObject(*self->transformStream()->writable());
+    return true;
+}
+
+static bool
+DecompressionStream_readable(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    if (!args.thisv().isObject() || !args.thisv().toObject().is<DecompressionStream>()) {
+        ReportArgTypeError(cx, "get DecompressionStream.readable", "DecompressionStream",
+                           args.thisv());
+        return false;
+    }
+    Rooted<DecompressionStream*> self(cx, &args.thisv().toObject().as<DecompressionStream>());
+    if (!self->getFixedSlot(CompressionStreamSlot_TransformStream).isObject()) {
+        JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
+                                  JSMSG_TRANSFORMSTREAM_NO_LONGER_USABLE);
+        return false;
+    }
+    args.rval().setObject(*self->transformStream()->readable());
+    return true;
+}
+
+static bool
+DecompressionStream_writable(JSContext* cx, unsigned argc, Value* vp)
+{
+    CallArgs args = CallArgsFromVp(argc, vp);
+    if (!args.thisv().isObject() || !args.thisv().toObject().is<DecompressionStream>()) {
+        ReportArgTypeError(cx, "get DecompressionStream.writable", "DecompressionStream",
+                           args.thisv());
+        return false;
+    }
+    Rooted<DecompressionStream*> self(cx, &args.thisv().toObject().as<DecompressionStream>());
+    if (!self->getFixedSlot(CompressionStreamSlot_TransformStream).isObject()) {
+        JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
+                                  JSMSG_TRANSFORMSTREAM_NO_LONGER_USABLE);
+        return false;
+    }
+    args.rval().setObject(*self->transformStream()->writable());
+    return true;
+}
+
+static const JSPropertySpec CompressionStream_properties[] = {
+    JS_PSG("readable", CompressionStream_readable, 0),
+    JS_PSG("writable", CompressionStream_writable, 0),
+    JS_PS_END
+};
+
+static const JSFunctionSpec CompressionStream_methods[] = {
+    JS_FS_END
+};
+
+static const JSPropertySpec DecompressionStream_properties[] = {
+    JS_PSG("readable", DecompressionStream_readable, 0),
+    JS_PSG("writable", DecompressionStream_writable, 0),
+    JS_PS_END
+};
+
+static const JSFunctionSpec DecompressionStream_methods[] = {
+    JS_FS_END
+};
+
 CLASS_SPEC(TransformStream, 0, TransformStream::SlotCount, 0, 0, JS_NULL_CLASS_OPS);
 CLASS_SPEC(TransformStreamDefaultController, 0, TransformStreamDefaultController::SlotCount,
            0, 0, JS_NULL_CLASS_OPS);
-
+CLASS_SPEC(CompressionStream, 1, CompressionStreamSlotCount, 0,
+           JSCLASS_BACKGROUND_FINALIZE, &CompressionStreamClassOps);
+CLASS_SPEC(DecompressionStream, 1, CompressionStreamSlotCount, 0,
+           JSCLASS_BACKGROUND_FINALIZE, &DecompressionStreamClassOps);
 
 } // namespace js
 
