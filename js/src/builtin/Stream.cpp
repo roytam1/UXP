@@ -505,9 +505,9 @@ ShiftFromList(JSContext* cx, HandleNativeObject list)
 
     Rooted<T*> entry(cx, &list->getDenseElement(0).toObject().as<T>());
     list->moveDenseElements(0, 1, length - 1);
-    list->shrinkElements(cx, length - 1);
 
     list->setDenseInitializedLength(length - 1);
+    list->shrinkElements(cx, length - 1);
 
     return entry;
 }
@@ -1180,7 +1180,13 @@ const Class cls::protoClass_ = { \
 ReadableStream*
 ReadableStream::createStream(JSContext* cx, HandleObject proto /* = nullptr */)
 {
-    Rooted<ReadableStream*> stream(cx, NewObjectWithClassProto<ReadableStream>(cx, proto));
+    RootedObject protoRoot(cx, proto);
+    if (!protoRoot) {
+        if (!GetBuiltinPrototype(cx, JSProto_ReadableStream, &protoRoot))
+            return nullptr;
+    }
+
+    Rooted<ReadableStream*> stream(cx, NewObjectWithClassProto<ReadableStream>(cx, protoRoot));
     if (!stream)
         return nullptr;
 
@@ -1205,7 +1211,7 @@ ReadableStream::createDefaultStream(JSContext* cx, HandleValue underlyingSource,
                                     HandleObject proto /* = nullptr */)
 {
     // Steps 1-4.
-    Rooted<ReadableStream*> stream(cx, createStream(cx));
+    Rooted<ReadableStream*> stream(cx, createStream(cx, proto));
     if (!stream)
         return nullptr;
 
@@ -1327,6 +1333,11 @@ ReadableStream::constructor(JSContext* cx, unsigned argc, Value* vp)
     if (highWaterMark.isUndefined())
         highWaterMark = Int32Value(notByteStream ? 1 : 0);
 
+    RootedObject newTarget(cx, &args.newTarget().toObject());
+    RootedObject proto(cx);
+    if (!GetPrototypeFromConstructor(cx, newTarget, &proto))
+        return false;
+
     Rooted<ReadableStream*> stream(cx);
 
     // Step 7: If typeString is "bytes",
@@ -1334,13 +1345,13 @@ ReadableStream::constructor(JSContext* cx, unsigned argc, Value* vp)
         // Step 7.b: Set this.[[readableStreamController]] to
         //           ? Construct(ReadableByteStreamController,
         //                       « this, underlyingSource, highWaterMark »).
-        stream = createByteStream(cx, underlyingSource, highWaterMark);
+        stream = createByteStream(cx, underlyingSource, highWaterMark, proto);
     } else if (typeVal.isUndefined()) {
         // Step 8: Otherwise, if type is undefined,
         // Step 8.b: Set this.[[readableStreamController]] to
         //           ? Construct(ReadableStreamDefaultController,
         //                       « this, underlyingSource, size, highWaterMark »).
-        stream = createDefaultStream(cx, underlyingSource, size, highWaterMark);
+        stream = createDefaultStream(cx, underlyingSource, size, highWaterMark, proto);
     } else {
         // Step 9: Otherwise, throw a RangeError exception.
         JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr,
@@ -1405,10 +1416,12 @@ ReadableStream_cancel(JSContext* cx, unsigned argc, Value* vp)
 }
 
 static MOZ_MUST_USE ReadableStreamDefaultReader*
-CreateReadableStreamDefaultReader(JSContext* cx, Handle<ReadableStream*> stream);
+CreateReadableStreamDefaultReader(JSContext* cx, Handle<ReadableStream*> stream,
+                                  HandleObject proto = nullptr);
 
 static MOZ_MUST_USE ReadableStreamBYOBReader*
-CreateReadableStreamBYOBReader(JSContext* cx, Handle<ReadableStream*> stream);
+CreateReadableStreamBYOBReader(JSContext* cx, Handle<ReadableStream*> stream,
+                               HandleObject proto = nullptr);
 
 MOZ_MUST_USE static JSObject*
 ReadableStreamReaderGenericCancel(JSContext* cx, HandleNativeObject reader, HandleValue reason);
@@ -1417,12 +1430,13 @@ MOZ_MUST_USE static bool
 ReadableStreamReaderGenericRelease(JSContext* cx, HandleNativeObject reader);
 
 MOZ_MUST_USE static WritableStreamDefaultWriter*
-CreateWritableStreamDefaultWriter(JSContext* cx, Handle<WritableStream*> stream);
+CreateWritableStreamDefaultWriter(JSContext* cx, Handle<WritableStream*> stream,
+                                  HandleObject proto = nullptr);
 
 static bool
 ReturnUndefined(JSContext* cx, unsigned argc, Value* vp);
 
-[[nodiscard]] static JSObject*
+MOZ_MUST_USE static JSObject*
 ReadableStreamPipeTo(JSContext* cx, Handle<ReadableStream*> source, Handle<WritableStream*> dest,
                      bool preventClose, bool preventAbort, bool preventCancel,
                      HandleValue signal);
@@ -2740,6 +2754,16 @@ WritableStreamClose(JSContext* cx, Handle<WritableStream*> stream)
 
     stream->setFixedSlot(WritableStreamSlot_CloseRequest, ObjectValue(*promise));
 
+    if (HasWriter(stream) && WritableStreamHasBackpressure(stream) && stream->writable()) {
+        Rooted<WritableStreamDefaultWriter*> writer(cx);
+        writer = &stream->getFixedSlot(WritableStreamSlot_Writer).toObject()
+                  .as<WritableStreamDefaultWriter>();
+        RootedValue readyVal(cx, writer->getFixedSlot(WritableWriterSlot_ReadyPromise));
+        Rooted<PromiseObject*> readyPromise(cx, &readyVal.toObject().as<PromiseObject>());
+        if (!PromiseObject::resolve(cx, readyPromise, UndefinedHandleValue))
+            return nullptr;
+    }
+
     Rooted<WritableStreamDefaultController*> controller(cx, WritableControllerFromStream(stream));
     RootedValue closeSentinel(cx, NullValue());
     RootedValue sizeVal(cx, Int32Value(0));
@@ -2827,16 +2851,19 @@ WritableStreamDefaultWriterRelease(JSContext* cx,
 }
 
 MOZ_MUST_USE static WritableStreamDefaultWriter*
-CreateWritableStreamDefaultWriter(JSContext* cx, Handle<WritableStream*> stream)
+CreateWritableStreamDefaultWriter(JSContext* cx, Handle<WritableStream*> stream,
+                                  HandleObject protoArg)
 {
     if (stream->locked()) {
         JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr, JSMSG_WRITABLESTREAM_LOCKED);
         return nullptr;
     }
 
-    RootedObject proto(cx);
-    if (!GetBuiltinPrototype(cx, JSProto_WritableStreamDefaultWriter, &proto))
-        return nullptr;
+    RootedObject proto(cx, protoArg);
+    if (!proto) {
+        if (!GetBuiltinPrototype(cx, JSProto_WritableStreamDefaultWriter, &proto))
+            return nullptr;
+    }
 
     Rooted<WritableStreamDefaultWriter*> writer(cx);
     writer = NewObjectWithClassProto<WritableStreamDefaultWriter>(cx, proto);
@@ -2959,11 +2986,13 @@ CreateWritableStreamDefaultController(JSContext* cx, Handle<WritableStream*> str
 
 WritableStream*
 WritableStream::create(JSContext* cx, HandleValue underlyingSink, HandleValue size,
-                       HandleValue highWaterMark)
+                       HandleValue highWaterMark, HandleObject protoArg)
 {
-    RootedObject proto(cx);
-    if (!GetBuiltinPrototype(cx, JSProto_WritableStream, &proto))
-        return nullptr;
+    RootedObject proto(cx, protoArg);
+    if (!proto) {
+        if (!GetBuiltinPrototype(cx, JSProto_WritableStream, &proto))
+            return nullptr;
+    }
 
     Rooted<WritableStream*> stream(cx, NewObjectWithClassProto<WritableStream>(cx, proto));
     if (!stream)
@@ -3026,8 +3055,13 @@ WritableStream::constructor(JSContext* cx, unsigned argc, Value* vp)
     if (highWaterMark.isUndefined())
         highWaterMark.setInt32(1);
 
+    RootedObject newTarget(cx, &args.newTarget().toObject());
+    RootedObject proto(cx);
+    if (!GetPrototypeFromConstructor(cx, newTarget, &proto))
+        return false;
+
     Rooted<WritableStream*> stream(cx, WritableStream::create(cx, underlyingSink, size,
-                                                              highWaterMark));
+                                                              highWaterMark, proto));
     if (!stream)
         return false;
 
@@ -3105,7 +3139,11 @@ static bool
 WritableStream_getWriter_impl(JSContext* cx, const CallArgs& args)
 {
     Rooted<WritableStream*> stream(cx, &args.thisv().toObject().as<WritableStream>());
-    RootedObject writer(cx, CreateWritableStreamDefaultWriter(cx, stream));
+    RootedObject proto(cx);
+    if (!GetBuiltinPrototype(cx, JSProto_WritableStreamDefaultWriter, &proto))
+        return false;
+
+    RootedObject writer(cx, CreateWritableStreamDefaultWriter(cx, stream, proto));
     if (!writer)
         return false;
     args.rval().setObject(*writer);
@@ -3363,7 +3401,7 @@ static const JSFunctionSpec WritableStreamDefaultController_methods[] = {
 CLASS_SPEC(WritableStreamDefaultController, 0, WritableControllerSlotCount,
            0, 0, JS_NULL_CLASS_OPS);
 
-[[nodiscard]] static bool
+MOZ_MUST_USE static bool
 PipeToStep(JSContext* cx, Handle<PipeToState*> state);
 
 static bool
@@ -3377,7 +3415,7 @@ PipeToClosedIgnoredHandler(JSContext* cx, unsigned argc, Value* vp)
 // Removes the abort listener and drops the state's references to the signal and
 // the handler. Idempotent, and safe to call when nothing was ever registered
 // (the already-aborted path in PipeToFollowSignal returns before adding one).
-[[nodiscard]] static bool
+MOZ_MUST_USE static bool
 PipeToUnfollowSignal(JSContext* cx, Handle<PipeToState*> state)
 {
     RootedValue signal(cx, state->signal());
@@ -3402,7 +3440,7 @@ PipeToUnfollowSignal(JSContext* cx, Handle<PipeToState*> state)
     return Call(cx, removeListener, signal, eventType, abortAlgorithm, &rval);
 }
 
-[[nodiscard]] static bool
+MOZ_MUST_USE static bool
 PipeToFinalize(JSContext* cx, Handle<PipeToState*> state, HandleValue error, bool hasError)
 {
     if (!PipeToUnfollowSignal(cx, state))
@@ -3459,7 +3497,7 @@ PipeToActionRejectedHandler(JSContext* cx, unsigned argc, Value* vp)
     return true;
 }
 
-[[nodiscard]] static bool
+MOZ_MUST_USE static bool
 PipeToWaitForAction(JSContext* cx, Handle<PipeToState*> state, HandleObject actionPromise,
                     HandleValue error, bool hasError)
 {
@@ -3476,7 +3514,7 @@ PipeToWaitForAction(JSContext* cx, Handle<PipeToState*> state, HandleObject acti
     return JS::AddPromiseReactions(cx, actionPromise, onFulfilled, onRejected);
 }
 
-[[nodiscard]] static bool
+MOZ_MUST_USE static bool
 PipeToPerformPendingAction(JSContext* cx, Handle<PipeToState*> state)
 {
     PipeToState::PendingAction action = state->pendingAction();
@@ -3504,7 +3542,7 @@ PipeToPerformPendingAction(JSContext* cx, Handle<PipeToState*> state)
 }
 
 // Performs the deferred shutdown action once nothing is in flight any more.
-[[nodiscard]] static bool
+MOZ_MUST_USE static bool
 PipeToMaybePerformPendingAction(JSContext* cx, Handle<PipeToState*> state)
 {
     if (state->shuttingDown() &&
@@ -3519,7 +3557,7 @@ PipeToMaybePerformPendingAction(JSContext* cx, Handle<PipeToState*> state)
     return true;
 }
 
-[[nodiscard]] static bool
+MOZ_MUST_USE static bool
 PipeToShutdown(JSContext* cx, Handle<PipeToState*> state, HandleValue error, bool hasError,
                PipeToState::PendingAction action)
 {
@@ -3543,20 +3581,20 @@ PipeToShutdown(JSContext* cx, Handle<PipeToState*> state, HandleValue error, boo
     return PipeToPerformPendingAction(cx, state);
 }
 
-[[nodiscard]] static bool
+MOZ_MUST_USE static bool
 PipeToShutdown(JSContext* cx, Handle<PipeToState*> state)
 {
     RootedValue error(cx, UndefinedValue());
     return PipeToShutdown(cx, state, error, false, PipeToState::Action_Finalize);
 }
 
-[[nodiscard]] static bool
+MOZ_MUST_USE static bool
 PipeToShutdownWithError(JSContext* cx, Handle<PipeToState*> state, HandleValue error)
 {
     return PipeToShutdown(cx, state, error, true, PipeToState::Action_Finalize);
 }
 
-[[nodiscard]] static bool
+MOZ_MUST_USE static bool
 PipeToShutdownWithTypeError(JSContext* cx, Handle<PipeToState*> state)
 {
     RootedValue error(cx);
@@ -3565,7 +3603,7 @@ PipeToShutdownWithTypeError(JSContext* cx, Handle<PipeToState*> state)
     return PipeToShutdownWithError(cx, state, error);
 }
 
-[[nodiscard]] static bool
+MOZ_MUST_USE static bool
 PipeToGetWriterDesiredSize(JSContext* cx, Handle<WritableStreamDefaultWriter*> writer,
                            bool* hasSize, double* size)
 {
@@ -3780,7 +3818,7 @@ PipeToClosedRejectedHandler(JSContext* cx, unsigned argc, Value* vp)
     return true;
 }
 
-[[nodiscard]] static bool
+MOZ_MUST_USE static bool
 PipeToStep(JSContext* cx, Handle<PipeToState*> state)
 {
     if (state->shuttingDown())
@@ -3845,7 +3883,7 @@ PipeToStep(JSContext* cx, Handle<PipeToState*> state)
     return JS::AddPromiseReactions(cx, readPromise, onFulfilled, onRejected);
 }
 
-[[nodiscard]] static bool
+MOZ_MUST_USE static bool
 PipeToAbort(JSContext* cx, Handle<PipeToState*> state)
 {
     RootedValue signal(cx, state->signal());
@@ -3897,7 +3935,7 @@ PipeToAbortHandler(JSContext* cx, unsigned argc, Value* vp)
     return true;
 }
 
-[[nodiscard]] static bool
+MOZ_MUST_USE static bool
 PipeToFollowSignal(JSContext* cx, Handle<PipeToState*> state, HandleValue signal)
 {
     if (!signal.isObject())
@@ -3927,7 +3965,7 @@ PipeToFollowSignal(JSContext* cx, Handle<PipeToState*> state, HandleValue signal
     return Call(cx, addListener, signal, eventType, handlerVal, &rval);
 }
 
-[[nodiscard]] static JSObject*
+MOZ_MUST_USE static JSObject*
 ReadableStreamPipeTo(JSContext* cx, Handle<ReadableStream*> source, Handle<WritableStream*> dest,
                      bool preventClose, bool preventAbort, bool preventCancel,
                      HandleValue signal)
@@ -4653,10 +4691,17 @@ ReadableStreamReaderGenericInitialize(JSContext* cx,
 // Stream spec, 3.5.3. new ReadableStreamDefaultReader ( stream )
 // Steps 2-4.
 static MOZ_MUST_USE ReadableStreamDefaultReader*
-CreateReadableStreamDefaultReader(JSContext* cx, Handle<ReadableStream*> stream)
+CreateReadableStreamDefaultReader(JSContext* cx, Handle<ReadableStream*> stream,
+                                  HandleObject protoArg)
 {
+    RootedObject proto(cx, protoArg);
+    if (!proto) {
+        if (!GetBuiltinPrototype(cx, JSProto_ReadableStreamDefaultReader, &proto))
+            return nullptr;
+    }
+
     Rooted<ReadableStreamDefaultReader*> reader(cx);
-    reader = NewBuiltinClassInstance<ReadableStreamDefaultReader>(cx);
+    reader = NewObjectWithClassProto<ReadableStreamDefaultReader>(cx, proto);
     if (!reader)
         return nullptr;
 
@@ -4697,7 +4742,12 @@ ReadableStreamDefaultReader::constructor(JSContext* cx, unsigned argc, Value* vp
 
     Rooted<ReadableStream*> stream(cx, &args.get(0).toObject().as<ReadableStream>());
 
-    RootedObject reader(cx, CreateReadableStreamDefaultReader(cx, stream));
+    RootedObject newTarget(cx, &args.newTarget().toObject());
+    RootedObject proto(cx);
+    if (!GetPrototypeFromConstructor(cx, newTarget, &proto))
+        return false;
+
+    RootedObject reader(cx, CreateReadableStreamDefaultReader(cx, stream, proto));
     if (!reader)
         return false;
 
@@ -4843,8 +4893,15 @@ CLASS_SPEC(ReadableStreamDefaultReader, 1, ReaderSlotCount, 0, 0, JS_NULL_CLASS_
 // Streams spec, 3.6.3 new ReadableStreamBYOBReader ( stream )
 // Steps 2-5.
 static MOZ_MUST_USE ReadableStreamBYOBReader*
-CreateReadableStreamBYOBReader(JSContext* cx, Handle<ReadableStream*> stream)
+CreateReadableStreamBYOBReader(JSContext* cx, Handle<ReadableStream*> stream,
+                               HandleObject protoArg)
 {
+    RootedObject proto(cx, protoArg);
+    if (!proto) {
+        if (!GetBuiltinPrototype(cx, JSProto_ReadableStreamBYOBReader, &proto))
+            return nullptr;
+    }
+
     // Step 2: If ! IsReadableByteStreamController(stream.[[readableStreamController]])
     //         is false, throw a TypeError exception.
     if (!ControllerFromStream(stream)->is<ReadableByteStreamController>()) {
@@ -4862,7 +4919,7 @@ CreateReadableStreamBYOBReader(JSContext* cx, Handle<ReadableStream*> stream)
     }
 
     Rooted<ReadableStreamBYOBReader*> reader(cx);
-    reader = NewBuiltinClassInstance<ReadableStreamBYOBReader>(cx);
+    reader = NewObjectWithClassProto<ReadableStreamBYOBReader>(cx, proto);
     if (!reader)
         return nullptr;
 
@@ -4893,7 +4950,12 @@ ReadableStreamBYOBReader::constructor(JSContext* cx, unsigned argc, Value* vp)
     }
 
     Rooted<ReadableStream*> stream(cx, &args.get(0).toObject().as<ReadableStream>());
-    RootedObject reader(cx, CreateReadableStreamBYOBReader(cx, stream));
+    RootedObject newTarget(cx, &args.newTarget().toObject());
+    RootedObject proto(cx);
+    if (!GetPrototypeFromConstructor(cx, newTarget, &proto))
+        return false;
+
+    RootedObject reader(cx, CreateReadableStreamBYOBReader(cx, stream, proto));
     if (!reader)
         return false;
 
@@ -8457,6 +8519,15 @@ js::UnwrapReadableStream(JSObject* obj)
     return nullptr;
 }
 
+JS_FRIEND_API(JSObject*)
+js::UnwrapWritableStream(JSObject* obj)
+{
+  obj = CheckedUnwrap(obj);
+  if (!obj)
+    return nullptr;
+  return obj->is<WritableStream>() ? obj : nullptr;
+}
+
 #define CLASS_SPEC(cls, nCtorArgs, nSlots, specFlags, classFlags, classOps) \
 const ClassSpec cls::classSpec_ = { \
     GenericCreateConstructor<cls::constructor, nCtorArgs, gc::AllocKind::FUNCTION>, \
@@ -9546,7 +9617,7 @@ EnqueueCompressedChunk(JSContext* cx, HandleValue controllerVal, const uint8_t* 
 
 // Steps shared by both transform algorithms: validate the chunk and copy its
 // bytes out, since enqueueing below can GC.
-[[nodiscard]] static bool
+MOZ_MUST_USE static bool
 CopyChunkBytes(JSContext* cx, HandleValue chunk, Vector<uint8_t>& bytes)
 {
     if (!chunk.isObject()) {
@@ -9826,7 +9897,7 @@ CompressionStartAlgorithm(JSContext* cx, unsigned argc, Value* vp)
     return true;
 }
 
-[[nodiscard]] static bool
+MOZ_MUST_USE static bool
 CompressionStreamConstruct(JSContext* cx, CallArgs& args, bool decompress)
 {
     if (!ThrowIfNotConstructing(cx, args, decompress ? "DecompressionStream" : "CompressionStream"))

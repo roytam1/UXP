@@ -48,6 +48,7 @@ EXPORTS.mozilla.dom += [
     'TypedArray.h',
     'UnionMember.h',
     'WebIDLGlobalNameHash.h',
+    'WritableStream.h',
     'XrayExpandoClass.h',
 ]
 

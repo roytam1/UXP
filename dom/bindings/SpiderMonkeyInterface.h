@@ -10,6 +10,7 @@
 #include "jsapi.h"
 #include "jsfriendapi.h"
 #include "js/TracingAPI.h"
+#include "nsCycleCollectionParticipant.h"
 
 namespace mozilla {
 namespace dom {
@@ -39,6 +40,22 @@ protected:
   }
 
 public:
+  inline void NoteChildren(nsCycleCollectionTraversalCallback& aCallback) const
+  {
+    if (mImplObj) {
+      aCallback.NoteJSChild(JS::GCCellPtr(mImplObj));
+    }
+    if (mWrappedObj && mWrappedObj != mImplObj) {
+      aCallback.NoteJSChild(JS::GCCellPtr(mWrappedObj));
+    }
+  }
+
+  inline void Reset()
+  {
+    mImplObj = nullptr;
+    mWrappedObj = nullptr;
+  }
+
   inline void TraceSelf(JSTracer* trc)
   {
     JS::UnsafeTraceRoot(trc, &mImplObj, "SpiderMonkeyInterfaceObjectStorage.mImplObj");

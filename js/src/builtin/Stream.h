@@ -155,7 +155,8 @@ class WritableStream : public NativeObject
     bool locked() const;
 
     MOZ_MUST_USE static WritableStream* create(JSContext* cx, HandleValue underlyingSink,
-                                                HandleValue size, HandleValue highWaterMark);
+                                                HandleValue size, HandleValue highWaterMark,
+                                                HandleObject proto = nullptr);
 
     static bool constructor(JSContext* cx, unsigned argc, Value* vp);
     static const ClassSpec classSpec_;
