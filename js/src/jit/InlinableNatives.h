@@ -30,6 +30,7 @@
     _(IntlIsDateTimeFormat)         \
     _(IntlIsNumberFormat)           \
     _(IntlIsPluralRules)            \
+    _(IntlIsListFormat)             \
     _(IntlIsRelativeTimeFormat)     \
                                     \
     _(MathAbs)                      \
