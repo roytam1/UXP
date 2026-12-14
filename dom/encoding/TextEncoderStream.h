@@ -48,6 +48,7 @@ public:
       aRetVal.set(nullptr);
       return;
     }
+    mReadableObj = mReadable.Obj();
     aRetVal.set(mReadable.Obj());
   }
 
@@ -57,6 +58,7 @@ public:
       aRetVal.set(nullptr);
       return;
     }
+    mWritableObj = mWritable.Obj();
     aRetVal.set(mWritable.Obj());
   }
 
@@ -73,6 +75,8 @@ private:
   JS::Heap<JSObject*> mTransformStream;
   ReadableStream mReadable;
   WritableStream mWritable;
+  JS::Heap<JSObject*> mReadableObj;
+  JS::Heap<JSObject*> mWritableObj;
 
   char16_t mPendingHighSurrogate = 0;
 };

@@ -49,7 +49,6 @@ class Blob : public nsIDOMBlob
            , public nsIXHRSendable
            , public nsIMutable
            , public nsSupportsWeakReference
-           , public FetchStreamHolder
            , public nsWrapperCache
 {
 public:
@@ -59,12 +58,6 @@ public:
 
   NS_DECL_CYCLE_COLLECTING_ISUPPORTS
   NS_DECL_CYCLE_COLLECTION_SCRIPT_HOLDER_CLASS_AMBIGUOUS(Blob, nsIDOMBlob)
-
-  // FetchStreamHolder
-  void NullifyStream() override { mReadableStreamBody = nullptr; }
-  void MarkAsRead() override {}
-  JSObject* ReadableStreamBody() override { return mReadableStreamBody; }
-  void RunAbortAlgorithm() override {}
 
   typedef OwningArrayBufferOrArrayBufferViewOrBlobOrUSVString BlobPart;
 
@@ -183,9 +176,6 @@ private:
 
   // One entry per live Stream() call; pruned via NullifyStream.
   nsTArray<RefPtr<BlobStreamHolder>> mStreams;
-
-  // Only ever set while a Stream() is alive; traced from Blob::Trace.
-  JS::Heap<JSObject*> mReadableStreamBody;
 
   nsCOMPtr<nsISupports> mParent;
 };

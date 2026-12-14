@@ -6,6 +6,7 @@
 
 #include "FetchStreamReader.h"
 #include "InternalResponse.h"
+#include "mozilla/HoldDropJSObjects.h"
 #include "mozilla/dom/PromiseBinding.h"
 #include "mozilla/dom/DOMException.h"
 #include "nsContentUtils.h"
@@ -55,6 +56,7 @@ NS_IMPL_CYCLE_COLLECTION_CLASS(FetchStreamReader)
 
 NS_IMPL_CYCLE_COLLECTION_UNLINK_BEGIN(FetchStreamReader)
   NS_IMPL_CYCLE_COLLECTION_UNLINK(mGlobal)
+  tmp->mReader = nullptr;
 NS_IMPL_CYCLE_COLLECTION_UNLINK_END
 
 NS_IMPL_CYCLE_COLLECTION_TRAVERSE_BEGIN(FetchStreamReader)
@@ -81,6 +83,8 @@ FetchStreamReader::Create(JSContext* aCx, nsIGlobalObject* aGlobal,
   MOZ_ASSERT(aInputStream);
 
   RefPtr<FetchStreamReader> streamReader = new FetchStreamReader(aGlobal);
+
+  mozilla::HoldJSObjects(streamReader.get());
 
   nsCOMPtr<nsIAsyncInputStream> pipeIn;
 
@@ -128,6 +132,7 @@ FetchStreamReader::FetchStreamReader(nsIGlobalObject* aGlobal)
 FetchStreamReader::~FetchStreamReader()
 {
   CloseAndRelease(nullptr, NS_BASE_STREAM_CLOSED);
+  mozilla::DropJSObjects(this);
 }
 
 // If a context is provided, an attempt will be made to cancel the reader.  The
@@ -210,12 +215,13 @@ NS_IMETHODIMP
 FetchStreamReader::OnOutputStreamReady(nsIAsyncOutputStream* aStream)
 {
   NS_ASSERT_OWNINGTHREAD(FetchStreamReader);
-  MOZ_ASSERT(aStream == mPipeOut);
-  MOZ_ASSERT(mReader);
 
   if (mStreamClosed) {
     return NS_OK;
   }
+
+  MOZ_ASSERT(aStream == mPipeOut);
+  MOZ_ASSERT(mReader);
 
   if (!mBuffer.IsEmpty()) {
     return WriteBuffer();

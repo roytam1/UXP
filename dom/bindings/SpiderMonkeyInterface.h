@@ -40,16 +40,6 @@ protected:
   }
 
 public:
-  inline void NoteChildren(nsCycleCollectionTraversalCallback& aCallback) const
-  {
-    if (mImplObj) {
-      aCallback.NoteJSChild(JS::GCCellPtr(mImplObj));
-    }
-    if (mWrappedObj && mWrappedObj != mImplObj) {
-      aCallback.NoteJSChild(JS::GCCellPtr(mWrappedObj));
-    }
-  }
-
   inline void Reset()
   {
     mImplObj = nullptr;
