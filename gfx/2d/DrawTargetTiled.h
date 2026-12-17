@@ -158,6 +158,7 @@ public:
 private:
   std::vector<TileInternal> mTiles;
   std::vector<std::vector<uint32_t> > mClippedOutTilesStack;
+  std::vector<std::vector<uint32_t> > mPushedLayerTilesStack;
   IntRect mRect;
 };
 

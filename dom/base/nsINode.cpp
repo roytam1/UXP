@@ -124,9 +124,15 @@ nsINode::nsSlots::~nsSlots()
   if (mChildNodes) {
     mChildNodes->DropReference();
   }
+  ClearWeakReference();
+}
 
+void
+nsINode::nsSlots::ClearWeakReference()
+{
   if (mWeakReference) {
     mWeakReference->NoticeNodeDestruction();
+    mWeakReference = nullptr;
   }
 }
 
@@ -143,6 +149,7 @@ nsINode::nsSlots::Unlink()
   if (mChildNodes) {
     mChildNodes->DropReference();
   }
+  ClearWeakReference();
 }
 
 //----------------------------------------------------------------------

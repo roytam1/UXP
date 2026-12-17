@@ -19,6 +19,11 @@
 // Replace the Chromium logging code with NSPR-based logging code and
 // some C++ wrappers to emulate std::ostream
 
+// Windows SDK <setupapi.h> defines LogSeverity as DWORD.
+#ifdef LogSeverity
+#undef LogSeverity
+#endif
+
 namespace mozilla {
 
 enum LogSeverity {

@@ -871,8 +871,11 @@ IsThisSlotDefinition(LDefinition* def)
         def->output()->toArgument()->index() < THIS_FRAME_ARGSLOT + sizeof(Value);
 }
 
+// Try to merge bundle1 into bundle0. Returns whether the bundles were merged.
+// If |limitRangeComparisons| is false, the merge only fails if the bundles
+// have overlapping live ranges or can't share a spill location.
 bool
-BacktrackingAllocator::tryMergeBundles(LiveBundle* bundle0, LiveBundle* bundle1)
+BacktrackingAllocator::tryMergeBundles(LiveBundle* bundle0, LiveBundle* bundle1, bool limitRangeComparisons)
 {
     // See if bundle0 and bundle1 can be merged together.
     if (bundle0 == bundle1)
@@ -891,7 +894,7 @@ BacktrackingAllocator::tryMergeBundles(LiveBundle* bundle0, LiveBundle* bundle1)
     // constructor calling convention.
     if (IsThisSlotDefinition(reg0.def()) || IsThisSlotDefinition(reg1.def())) {
         if (*reg0.def()->output() != *reg1.def()->output())
-            return true;
+            return false;
     }
 
     // Registers which might spill to the frame's argument slots can only be
@@ -900,7 +903,7 @@ BacktrackingAllocator::tryMergeBundles(LiveBundle* bundle0, LiveBundle* bundle1)
     if (IsArgumentSlotDefinition(reg0.def()) || IsArgumentSlotDefinition(reg1.def())) {
         if (graph.mir().entryBlock()->info().mayReadFrameArgsDirectly()) {
             if (*reg0.def()->output() != *reg1.def()->output())
-                return true;
+                return false;
         }
     }
 
@@ -912,8 +915,8 @@ BacktrackingAllocator::tryMergeBundles(LiveBundle* bundle0, LiveBundle* bundle1)
     LiveRange::BundleLinkIterator iter0 = bundle0->rangesBegin(), iter1 = bundle1->rangesBegin();
     size_t count = 0;
     while (iter0 && iter1) {
-        if (++count >= MAX_RANGES)
-            return true;
+        if (limitRangeComparisons && ++count >= MAX_RANGES)
+            return false;
 
         LiveRange* range0 = LiveRange::get(*iter0);
         LiveRange* range1 = LiveRange::get(*iter1);
@@ -923,7 +926,7 @@ BacktrackingAllocator::tryMergeBundles(LiveBundle* bundle0, LiveBundle* bundle1)
         else if (range1->from() >= range0->to())
             iter0++;
         else
-            return true;
+            return false;
     }
 
     // Move all ranges from bundle1 into bundle0.
@@ -982,7 +985,8 @@ BacktrackingAllocator::tryMergeReusedRegister(VirtualRegister& def, VirtualRegis
         // The input is not live after the instruction, either in a safepoint
         // for the instruction or in subsequent code. The input and output
         // can thus be in the same group.
-        return tryMergeBundles(def.firstBundle(), input.firstBundle());
+        tryMergeBundles(def.firstBundle(), input.firstBundle());
+        return true;
     }
 
     // The input is live afterwards, either in future instructions or in a
@@ -1068,7 +1072,8 @@ BacktrackingAllocator::tryMergeReusedRegister(VirtualRegister& def, VirtualRegis
         return false;
     secondBundle->addRange(postRange);
 
-    return tryMergeBundles(def.firstBundle(), input.firstBundle());
+    tryMergeBundles(def.firstBundle(), input.firstBundle());
+    return true;
 }
 
 bool
@@ -1093,6 +1098,14 @@ BacktrackingAllocator::mergeAndQueueRegisters()
 
     // If there is an OSR block, merge parameters in that block with the
     // corresponding parameters in the initial block.
+    //
+    // This is required for correctness: when the frame can't read its arguments
+    // directly (!mayReadFrameArgsDirectly()), tryMergeBundles can merge other
+    // (non-overlapping) bundles with an LArgument bundle, and this is only safe
+    // if that bundle contains both virtual registers for the argument slot.
+    //
+    // This merge can't fail because the parameters are live in disjoint sets of
+    // blocks and we disable the range-comparison limit used for optional merges.
     if (MBasicBlock* osr = graph.mir().osrBlock()) {
         size_t original = 1;
         for (LInstructionIterator iter = osr->lir()->begin(); iter != osr->lir()->end(); iter++) {
@@ -1104,8 +1117,10 @@ BacktrackingAllocator::mergeAndQueueRegisters()
                         VirtualRegister& originalVreg = vregs[original];
                         if (*originalVreg.def()->output() == *iter->getDef(i)->output()) {
                             MOZ_ASSERT(originalVreg.ins()->isParameter());
-                            if (!tryMergeBundles(originalVreg.firstBundle(), paramVreg.firstBundle()))
-                                return false;
+                            bool merged = tryMergeBundles(originalVreg.firstBundle(),
+                                                          paramVreg.firstBundle(),
+                                                          /* limitRangeComparisons = */ false);
+                            MOZ_RELEASE_ASSERT(merged);
                             found = true;
                             break;
                         }
@@ -1137,8 +1152,7 @@ BacktrackingAllocator::mergeAndQueueRegisters()
             VirtualRegister& outputVreg = vreg(phi->getDef(0));
             for (size_t k = 0, kend = phi->numOperands(); k < kend; k++) {
                 VirtualRegister& inputVreg = vreg(phi->getOperand(k)->toUse());
-                if (!tryMergeBundles(inputVreg.firstBundle(), outputVreg.firstBundle()))
-                    return false;
+                tryMergeBundles(inputVreg.firstBundle(), outputVreg.firstBundle());
             }
         }
     }

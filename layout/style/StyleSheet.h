@@ -142,8 +142,12 @@ public:
 
   // WebIDL StyleSheet API
   // The XPCOM GetType is fine for WebIDL.
-  // The XPCOM GetHref is fine for WebIDL
-  // GetOwnerNode is defined above.
+  // The XPCOM GetHref is fine for WebIDL.
+  
+  // Indirect wrapper for WebIDL GetOwnerNode (defined above).
+  already_AddRefed<nsINode> GetOwnerNodeForBindings() const {
+    return do_AddRef(GetOwnerNode());
+  }
   inline StyleSheet* GetParentStyleSheet() const;
   // The XPCOM GetTitle is fine for WebIDL.
   virtual nsMediaList* Media() = 0;
