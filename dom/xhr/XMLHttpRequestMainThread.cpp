@@ -1767,6 +1767,10 @@ XMLHttpRequestMainThread::OnDataAvailable(nsIRequest *request,
 {
   NS_ENSURE_ARG_POINTER(inStr);
 
+  if (request != mChannel) {
+    return NS_BINDING_ABORTED;
+  }
+
   MOZ_ASSERT(mContext.get() == ctxt,"start context different from OnDataAvailable context");
 
   mProgressSinceLastProgressEvent = true;

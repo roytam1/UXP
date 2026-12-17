@@ -314,23 +314,31 @@ DrawTargetTiled::PushLayer(bool aOpaque, Float aOpacity, SourceSurface* aMask,
                            const Matrix& aMaskTransform, const IntRect& aBounds,
                            bool aCopyBackground)
 {
-  // XXX - not sure this is what we want or whether we want to continue drawing to a larger
-  // intermediate surface, that would require tweaking the code in here a little though.
+  mPushedLayerTilesStack.push_back(std::vector<uint32_t>());
+  std::vector<uint32_t>& pushedTiles = mPushedLayerTilesStack.back();
+
   for (size_t i = 0; i < mTiles.size(); i++) {
-    IntRect bounds = aBounds;
-    bounds.MoveBy(-mTiles[i].mTileOrigin);
-    mTiles[i].mDrawTarget->PushLayer(aOpaque, aOpacity, aMask, aMaskTransform, aBounds);
+    if (!mTiles[i].mClippedOut) {
+      IntRect bounds = aBounds;
+      if (!bounds.IsEmpty()) {
+        bounds.MoveBy(-mTiles[i].mTileOrigin);
+      }
+      mTiles[i].mDrawTarget->PushLayer(aOpaque, aOpacity, aMask, aMaskTransform,
+                                       bounds, aCopyBackground);
+      pushedTiles.push_back(i);
+    }
   }
 }
 
 void
 DrawTargetTiled::PopLayer()
 {
-  // XXX - not sure this is what we want or whether we want to continue drawing to a larger
-  // intermediate surface, that would require tweaking the code in here a little though.
-  for (size_t i = 0; i < mTiles.size(); i++) {
-    mTiles[i].mDrawTarget->PopLayer();
+  MOZ_ASSERT(!mPushedLayerTilesStack.empty());
+  const std::vector<uint32_t>& pushedTiles = mPushedLayerTilesStack.back();
+  for (uint32_t idx : pushedTiles) {
+    mTiles[idx].mDrawTarget->PopLayer();
   }
+  mPushedLayerTilesStack.pop_back();
 }
 
 } // namespace gfx

@@ -1,0 +1,270 @@
+<!DOCTYPE HTML>
+<html>
+<head>
+  <title>Exhaustive test for computed style values of all CSS shorthand properties</title>
+  <script type="application/javascript" src="/tests/SimpleTest/SimpleTest.js"></script>
+  <link rel="stylesheet" type="text/css" href="/tests/SimpleTest/test.css"/>
+</head>
+<body>
+<div id="target" style="
+  position: absolute;
+  animation: none 2s ease 0s 1 normal none running;
+  background: rgb(10, 20, 30) none repeat scroll 10px 20px / auto auto padding-box border-box;
+  border: 4px solid rgb(255, 0, 0);
+  border-image: none 100% / 1 / 0 stretch;
+  border-radius: 4px 8px;
+  column-rule: 1px dotted rgb(0, 0, 255);
+  columns: 100px 3;
+  container: mybox / inline-size;
+  flex: 1 2 50px;
+  flex-flow: column wrap;
+  font: italic bold 16px/24px sans-serif;
+  font-variant: small-caps;
+  gap: 12px 16px;
+  grid-area: 1 / 2 / 3 / 4;
+  grid-template: none;
+  inset: 1px 2px 3px 4px;
+  list-style: square inside none;
+  margin: 10px 20px 30px 40px;
+  marker: none;
+  mask: none;
+  mask-position: 5px 10px;
+  outline: 4px dashed rgb(0, 128, 0);
+  -moz-outline-radius: 2px 4px;
+  overflow: hidden;
+  padding: 5px 10px;
+  place-content: center start;
+  place-items: stretch end;
+  place-self: start center;
+  scroll-snap-type: none;
+  text-decoration: underline;
+  text-emphasis: dot rgb(10, 20, 30);
+  -webkit-text-stroke: 1px rgb(255, 0, 0);
+  -moz-transform: none;
+  transition: opacity 1s linear 0s;
+"></div>
+<div id="mixed" style="
+  border-top: 1px solid rgb(255, 0, 0);
+  border-right: 2px dashed rgb(0, 255, 0);
+  border-bottom: 1px solid rgb(255, 0, 0);
+  border-left: 1px solid rgb(255, 0, 0);
+"></div>
+<pre id="results" style="position: relative; z-index: 10; background: #fff; padding: 8px;"></pre>
+<script type="application/javascript">
+var isStandalone = (typeof SimpleTest === "undefined");
+if (isStandalone) {
+  var resultsEl = document.getElementById("results");
+  var passCount = 0;
+  var failCount = 0;
+  window.ok = function(cond, msg) {
+    if (cond) {
+      passCount++;
+    } else {
+      failCount++;
+      resultsEl.textContent += "FAIL: " + msg + "\n";
+    }
+  };
+  window.is = function(got, expected, msg) {
+    if (got === expected) {
+      passCount++;
+    } else {
+      failCount++;
+      resultsEl.textContent += "FAIL: " + msg + " (got '" + got + "', expected '" + expected + "')\n";
+    }
+  };
+  window.SimpleTest = {
+    waitForExplicitFinish: function() {},
+    finish: function() {
+      resultsEl.textContent = "Passed: " + passCount + ", Failed: " + failCount + "\n" + resultsEl.textContent;
+    }
+  };
+}
+SimpleTest.waitForExplicitFinish();
+
+var ALL_REPRESENTABLE_SHORTHANDS = [
+  "animation",
+  "background",
+  "background-position",
+  "border",
+  "border-block-end",
+  "border-block-start",
+  "border-bottom",
+  "border-color",
+  "border-image",
+  "border-inline-end",
+  "border-inline-start",
+  "border-left",
+  "border-radius",
+  "border-right",
+  "border-style",
+  "border-top",
+  "border-width",
+  "column-rule",
+  "columns",
+  "container",
+  "flex",
+  "flex-flow",
+  "font",
+  "font-variant",
+  "gap",
+  "grid",
+  "grid-area",
+  "grid-column",
+  "grid-row",
+  "grid-template",
+  "inset",
+  "inset-block",
+  "inset-inline",
+  "list-style",
+  "margin",
+  "margin-block",
+  "margin-inline",
+  "marker",
+  "mask",
+  "mask-position",
+  "outline",
+  "-moz-outline-radius",
+  "overflow",
+  "padding",
+  "padding-block",
+  "padding-inline",
+  "place-content",
+  "place-items",
+  "place-self",
+  "scroll-snap-type",
+  "text-decoration",
+  "text-emphasis",
+  "-webkit-text-stroke",
+  "-moz-transform",
+  "transition"
+];
+
+// Legacy shorthands that remain in nsComputedDOMStylePropertyList.h
+var LEGACY_ENUMERABLE_SHORTHANDS = {
+  "background-position": true,
+  "border-width": true,
+  "container": true,
+  "font-variant": true,
+  "mask": true,
+  "mask-position": true,
+  "overflow": true,
+  "text-decoration": true
+};
+
+function runTests() {
+  var target = document.getElementById("target");
+  var mixed = document.getElementById("mixed");
+  var cs = getComputedStyle(target);
+  var mixedCs = getComputedStyle(mixed);
+
+  // Exact value checks for representative shorthands
+  is(cs.getPropertyValue("margin"), "10px 20px 30px 40px", "computed margin shorthand");
+  is(cs.margin, "10px 20px 30px 40px", "computed margin property accessor");
+  is(cs.getPropertyValue("margin-block"), "10px 30px", "computed margin-block shorthand");
+  is(cs.getPropertyValue("margin-inline"), "40px 20px", "computed margin-inline shorthand");
+  is(cs.getPropertyValue("padding"), "5px 10px", "computed padding shorthand");
+  is(cs.getPropertyValue("padding-block"), "5px", "computed padding-block shorthand");
+  is(cs.getPropertyValue("padding-inline"), "10px", "computed padding-inline shorthand");
+  is(cs.getPropertyValue("inset"), "1px 2px 3px 4px", "computed inset shorthand");
+  is(cs.getPropertyValue("inset-block"), "1px 3px", "computed inset-block shorthand");
+  is(cs.getPropertyValue("inset-inline"), "4px 2px", "computed inset-inline shorthand");
+  var bw = cs.getPropertyValue("border-top-width");
+  var ow = cs.getPropertyValue("outline-width");
+  is(cs.getPropertyValue("border"), bw + " solid rgb(255, 0, 0)", "computed border shorthand");
+  is(cs.getPropertyValue("border-top"), bw + " solid rgb(255, 0, 0)", "computed border-top shorthand");
+  is(cs.getPropertyValue("border-block-start"), bw + " solid rgb(255, 0, 0)", "computed border-block-start shorthand");
+  is(cs.getPropertyValue("border-inline-end"), bw + " solid rgb(255, 0, 0)", "computed border-inline-end shorthand");
+  is(cs.getPropertyValue("border-radius"), "4px 8px", "computed border-radius shorthand");
+  is(cs.getPropertyValue("flex"), "1 2 50px", "computed flex shorthand");
+  is(cs.getPropertyValue("flex-flow"), "column wrap", "computed flex-flow shorthand");
+  is(cs.getPropertyValue("outline"), ow + " dashed rgb(0, 128, 0)", "computed outline shorthand");
+  is(cs.getPropertyValue("list-style"), "inside none square", "computed list-style shorthand");
+  is(cs.getPropertyValue("gap"), "12px 16px", "computed gap shorthand");
+  is(cs.getPropertyValue("grid-area"), "1 / 2 / 3 / 4", "computed grid-area shorthand");
+  is(cs.getPropertyValue("grid-row"), "1 / 3", "computed grid-row shorthand");
+  is(cs.getPropertyValue("grid-column"), "2 / 4", "computed grid-column shorthand");
+  is(cs.getPropertyValue("place-content"), "center start", "computed place-content shorthand");
+  is(cs.getPropertyValue("place-items"), "stretch end", "computed place-items shorthand");
+  is(cs.getPropertyValue("place-self"), "start center", "computed place-self shorthand");
+
+  // Exhaustive non-empty check for every representable shorthand supported by UXP
+  for (var i = 0; i < ALL_REPRESENTABLE_SHORTHANDS.length; i++) {
+    var prop = ALL_REPRESENTABLE_SHORTHANDS[i];
+    var val = cs.getPropertyValue(prop);
+    ok(val !== "", "shorthand '" + prop + "' returns non-empty computed value (got '" + val + "')");
+  }
+
+  // Non-representable shorthand returns empty string
+  is(mixedCs.getPropertyValue("border"), "", "non-representable border shorthand returns empty string");
+
+  // 'all' shorthand returns empty string
+  is(cs.getPropertyValue("all"), "", "all shorthand returns empty string");
+
+  // Shorthands (except legacy ones) must not be enumerated
+  var enumerated = {};
+  for (var j = 0; j < cs.length; j++) {
+    enumerated[cs[j]] = true;
+  }
+  for (var k = 0; k < ALL_REPRESENTABLE_SHORTHANDS.length; k++) {
+    var sProp = ALL_REPRESENTABLE_SHORTHANDS[k];
+    if (!LEGACY_ENUMERABLE_SHORTHANDS[sProp]) {
+      ok(!enumerated[sProp], "shorthand '" + sProp + "' must not be enumerated");
+    }
+  }
+  ok(!enumerated["all"], "shorthand 'all' must not be enumerated");
+
+  // Logical longhand computed values
+  is(cs.getPropertyValue("margin-block-start"), "10px", "computed margin-block-start");
+  is(cs.getPropertyValue("margin-block-end"), "30px", "computed margin-block-end");
+  is(cs.getPropertyValue("margin-inline-start"), "40px", "computed margin-inline-start");
+  is(cs.getPropertyValue("margin-inline-end"), "20px", "computed margin-inline-end");
+  is(cs.getPropertyValue("padding-block-start"), "5px", "computed padding-block-start");
+  is(cs.getPropertyValue("padding-inline-start"), "10px", "computed padding-inline-start");
+  is(cs.getPropertyValue("inset-block-start"), "1px", "computed inset-block-start");
+  is(cs.getPropertyValue("inset-inline-end"), "2px", "computed inset-inline-end");
+  is(cs.getPropertyValue("border-block-start-width"), bw, "computed border-block-start-width");
+  is(cs.getPropertyValue("border-inline-end-color"), "rgb(255, 0, 0)", "computed border-inline-end-color");
+
+  // Logical longhands must be enumerated
+  ok(enumerated["margin-block-start"], "margin-block-start must be enumerated");
+  ok(enumerated["padding-inline-start"], "padding-inline-start must be enumerated");
+  ok(enumerated["inset-block-start"], "inset-block-start must be enumerated");
+  ok(enumerated["border-block-start-width"], "border-block-start-width must be enumerated");
+
+  // Pref disabled returns empty string for non-legacy shorthands and logical longhands
+  if (typeof SpecialPowers !== "undefined") {
+    SpecialPowers.pushPrefEnv({"set": [
+      ["layout.css.computed-style.shorthands", false],
+      ["layout.css.computed-style.logical-properties", false]
+    ]}, function() {
+      for (var m = 0; m < ALL_REPRESENTABLE_SHORTHANDS.length; m++) {
+        var dProp = ALL_REPRESENTABLE_SHORTHANDS[m];
+        if (!LEGACY_ENUMERABLE_SHORTHANDS[dProp] && dProp !== "-moz-transform") {
+          is(cs.getPropertyValue(dProp), "", "shorthand '" + dProp + "' empty when pref disabled");
+        }
+      }
+      is(cs.getPropertyValue("margin-block-start"), "", "logical longhand empty when pref disabled");
+      is(cs.getPropertyValue("padding-inline-start"), "", "logical longhand empty when pref disabled");
+      var disabledEnum = {};
+      for (var n = 0; n < cs.length; n++) {
+        disabledEnum[cs[n]] = true;
+      }
+      ok(!disabledEnum["margin-block-start"], "logical longhand not enumerated when pref disabled");
+      SimpleTest.finish();
+    });
+  } else {
+    SimpleTest.finish();
+  }
+}
+
+if (typeof SpecialPowers !== "undefined") {
+  SpecialPowers.pushPrefEnv({"set": [
+    ["layout.css.computed-style.shorthands", true],
+    ["layout.css.computed-style.logical-properties", true]
+  ]}, runTests);
+} else {
+  runTests();
+}
+</script>
+</body>
+</html>

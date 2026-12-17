@@ -464,6 +464,24 @@ GLContextEGL::HoldSurface(gfxASurface* aSurf) {
     mThebesSurface = aSurf;
 }
 
+bool
+GLContextEGL::GetSurfaceSize(gfx::IntSize* aOutSize) const
+{
+    EGLSurface surf = mSurfaceOverride != EGL_NO_SURFACE ? mSurfaceOverride : mSurface;
+    if (!aOutSize || surf == EGL_NO_SURFACE) {
+        return false;
+    }
+    EGLint width = 0;
+    EGLint height = 0;
+    if (!sEGLLibrary.fQuerySurface(EGL_DISPLAY(), surf, LOCAL_EGL_WIDTH, &width) ||
+        !sEGLLibrary.fQuerySurface(EGL_DISPLAY(), surf, LOCAL_EGL_HEIGHT, &height))
+    {
+        return false;
+    }
+    *aOutSize = gfx::IntSize(width, height);
+    return true;
+}
+
 /* static */ EGLSurface
 GLContextEGL::CreateSurfaceForWindow(nsIWidget* aWidget)
 {

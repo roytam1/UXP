@@ -380,7 +380,10 @@ MutableBlobStorage::GetBlobWhenReady(nsISupports* aParent,
   MOZ_ASSERT(aCallback);
 
   // GetBlob can be called just once.
-  MOZ_ASSERT(mStorageState != eClosed);
+  if (mStorageState == eClosed) {
+    MOZ_ASSERT(false);
+    return 0;
+  }
   StorageState previousState = mStorageState;
   mStorageState = eClosed;
 
@@ -440,7 +443,10 @@ nsresult
 MutableBlobStorage::Append(const void* aData, uint32_t aLength)
 {
   MOZ_ASSERT(NS_IsMainThread());
-  MOZ_ASSERT(mStorageState != eClosed);
+  if (mStorageState == eClosed) {
+    MOZ_ASSERT(false);
+    return NS_ERROR_FAILURE;
+  }
   NS_ENSURE_ARG_POINTER(aData);
 
   if (!aLength) {
@@ -574,6 +580,8 @@ MutableBlobStorage::TemporaryFileCreated(PRFileDesc* aFD)
   MOZ_ASSERT(runnable);
 
   mData = nullptr;
+  mDataBufferLen = 0;
+  mDataLen = 0;
 
   DispatchToIOThread(runnable.forget());
 

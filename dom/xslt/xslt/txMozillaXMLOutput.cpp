@@ -167,7 +167,7 @@ txMozillaXMLOutput::attributeInternal(nsIAtom* aPrefix,
     NS_ASSERTION(!mBadChildLevel, "mBadChildLevel set when element is opened");
 
     return mOpenedElement->SetAttr(aNsID, aLocalName, aPrefix, aValue,
-                                   false);
+                                   true);
 }
 
 nsresult

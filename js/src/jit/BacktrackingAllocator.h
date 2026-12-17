@@ -703,7 +703,7 @@ class BacktrackingAllocator : protected RegisterAllocator
     }
 
     // Allocation methods.
-    MOZ_MUST_USE bool tryMergeBundles(LiveBundle* bundle0, LiveBundle* bundle1);
+    bool tryMergeBundles(LiveBundle* bundle0, LiveBundle* bundle1, bool limitRangeComparisons = true);
     MOZ_MUST_USE bool tryMergeReusedRegister(VirtualRegister& def, VirtualRegister& input);
     MOZ_MUST_USE bool mergeAndQueueRegisters();
     MOZ_MUST_USE bool tryAllocateFixed(LiveBundle* bundle, Requirement requirement,
