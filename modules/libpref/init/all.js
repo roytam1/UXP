@@ -2728,6 +2728,12 @@ pref("layout.css.container-queries.enabled", true);
 // Is support for basic CSS nesting lowering enabled?
 pref("layout.css.nesting.enabled", true);
 
+// Should getComputedStyle return serialized values for shorthand properties?
+pref("layout.css.computed-style.shorthands", true);
+
+// Should getComputedStyle resolve and enumerate logical longhand properties?
+pref("layout.css.computed-style.logical-properties", true);
+
 // Should rules in imported style sheets be added based on the order
 // of appearance of their respective @import rules in the parent
 // style sheet? Otherwise, they are added before rules preceding

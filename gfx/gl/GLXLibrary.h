@@ -42,6 +42,7 @@ public:
     , xCreateNewContextInternal(nullptr)
     , xGetFBConfigAttribInternal(nullptr)
     , xSwapBuffersInternal(nullptr)
+    , xQueryDrawableInternal(nullptr)
     , xQueryExtensionsStringInternal(nullptr)
     , xGetClientStringInternal(nullptr)
     , xQueryServerStringInternal(nullptr)
@@ -91,6 +92,7 @@ public:
                            int attribute,
                            int* value);
     void xSwapBuffers(Display* display, GLXDrawable drawable);
+    void xQueryDrawable(Display* display, GLXDrawable drawable, int attribute, unsigned int* value);
     const char* xQueryExtensionsString(Display* display,
                                        int screen);
     const char* xGetClientString(Display* display,
@@ -183,6 +185,11 @@ private:
     typedef void (GLAPIENTRY * PFNGLXSWAPBUFFERS) (Display*,
                                                    GLXDrawable);
     PFNGLXSWAPBUFFERS xSwapBuffersInternal;
+    typedef void (GLAPIENTRY * PFNGLXQUERYDRAWABLE) (Display*,
+                                                     GLXDrawable,
+                                                     int,
+                                                     unsigned int*);
+    PFNGLXQUERYDRAWABLE xQueryDrawableInternal;
     typedef const char* (GLAPIENTRY * PFNGLXQUERYEXTENSIONSSTRING) (Display*,
                                                                     int);
     PFNGLXQUERYEXTENSIONSSTRING xQueryExtensionsStringInternal;

@@ -106,6 +106,7 @@ GLXLibrary::EnsureInitialized()
         { (PRFuncPtr*) &xDestroyContextInternal, { "glXDestroyContext", nullptr } },
         { (PRFuncPtr*) &xMakeCurrentInternal, { "glXMakeCurrent", nullptr } },
         { (PRFuncPtr*) &xSwapBuffersInternal, { "glXSwapBuffers", nullptr } },
+        { (PRFuncPtr*) &xQueryDrawableInternal, { "glXQueryDrawable", nullptr } },
         { (PRFuncPtr*) &xQueryVersionInternal, { "glXQueryVersion", nullptr } },
         { (PRFuncPtr*) &xGetCurrentContextInternal, { "glXGetCurrentContext", nullptr } },
         { (PRFuncPtr*) &xWaitGLInternal, { "glXWaitGL", nullptr } },
@@ -643,6 +644,17 @@ GLXLibrary::xSwapBuffers(Display* display, GLXDrawable drawable)
     AFTER_GLX_CALL;
 }
 
+void
+GLXLibrary::xQueryDrawable(Display* display, GLXDrawable drawable, int attribute, unsigned int* value)
+{
+    if (!xQueryDrawableInternal) {
+        return;
+    }
+    BEFORE_GLX_CALL;
+    xQueryDrawableInternal(display, drawable, attribute, value);
+    AFTER_GLX_CALL;
+}
+
 const char*
 GLXLibrary::xQueryExtensionsString(Display* display,
                                    int screen)
@@ -986,6 +998,24 @@ GLContextGLX::SwapBuffers()
     if (!mDoubleBuffered)
         return false;
     mGLX->xSwapBuffers(mDisplay, mDrawable);
+    return true;
+}
+
+bool
+GLContextGLX::GetSurfaceSize(gfx::IntSize* aOutSize) const
+{
+    GLXDrawable drawable = mOverrideDrawable.isSome() ? mOverrideDrawable.value() : mDrawable;
+    if (!aOutSize || !drawable) {
+        return false;
+    }
+    unsigned int width = 0;
+    unsigned int height = 0;
+    mGLX->xQueryDrawable(mDisplay, drawable, LOCAL_GLX_WIDTH, &width);
+    mGLX->xQueryDrawable(mDisplay, drawable, LOCAL_GLX_HEIGHT, &height);
+    if (width == 0 || height == 0) {
+        return false;
+    }
+    *aOutSize = gfx::IntSize(width, height);
     return true;
 }
 

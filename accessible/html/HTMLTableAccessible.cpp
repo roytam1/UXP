@@ -400,7 +400,8 @@ HTMLTableAccessible::InsertChildAt(uint32_t aIndex, Accessible* aChild)
   // caption only, because nsAccessibilityService ensures we don't create
   // accessibles for the other captions, since only the first is actually
   // visible.
-  return Accessible::InsertChildAt(aChild->IsHTMLCaption() ? 0 : aIndex, aChild);
+  bool isOurCaption = aChild->IsHTMLCaption() && mContent == aChild->GetContent()->GetParent();
+  return Accessible::InsertChildAt(isOurCaption ? 0 : aIndex, aChild);
 }
 
 role

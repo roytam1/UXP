@@ -377,6 +377,8 @@ nsXMLContentSink::OnTransformDone(nsresult aResult,
   nsCOMPtr<nsIDocument> originalDocument = mDocument;
   // Transform succeeded, or it failed and we have an error document to display.
   mDocument = aResultDocument;
+  // Layout state from the source document doesn't apply to the result.
+  mLayoutStarted = false;
   nsCOMPtr<nsIHTMLDocument> htmlDoc = do_QueryInterface(mDocument);
   if (htmlDoc) {
     htmlDoc->SetDocWriteDisabled(false);

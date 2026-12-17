@@ -124,7 +124,11 @@ private:
 
   nsCOMPtr<nsIFile>    mFile;
   int64_t              mFileSize;
-  PRFileDesc          *mFD;  // if null then the file doesn't exists on the disk
+  // Offset of the invalid trailer written past mFileSize while the entry's
+  // data is being written, or -1.
+  int64_t              mInvalidTrailerOffset{-1};
+  
+  PRFileDesc          *mFD;  // if null then the file doesn't exist on the disk
   nsCString            mKey;
 };
 
