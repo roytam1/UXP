@@ -418,6 +418,7 @@
     macro(signal, signal, "signal") \
     macro(size, size, "size") \
     macro(source, source, "source") \
+    macro(space, space, " ") \
     macro(SpeciesConstructor, SpeciesConstructor, "SpeciesConstructor") \
     macro(stack, stack, "stack") \
     macro(star, star, "*") \
@@ -474,6 +475,8 @@
     macro(uneval, uneval, "uneval") \
     macro(unicode, unicode, "unicode") \
     macro(unit, unit, "unit") \
+    macro(unitDisplay, unitDisplay, "unitDisplay") \
+    macro(unitLabel, unitLabel, "unitLabel") \
     macro(uninitialized, uninitialized, "uninitialized") \
     macro(unsized, unsized, "unsized") \
     macro(unwatch, unwatch, "unwatch") \
