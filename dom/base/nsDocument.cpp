@@ -707,6 +707,8 @@ nsExternalResourceMap::RequestResource(nsIURI* aURI,
   if (NS_FAILED(load->StartLoad(clone, aRequestingNode))) {
     // Make sure we don't thrash things by trying this load again, since
     // chances are it failed for good reasons (security check, etc).
+    // PendingLoad::StartLoad does the same if it had to defer AsyncOpen
+    // and that failed.
     AddExternalResource(clone, nullptr, nullptr, aDisplayDocument);
   } else {
     load.forget(aPendingLoad);
@@ -1043,7 +1045,26 @@ nsExternalResourceMap::PendingLoad::StartLoad(nsIURI* aURI,
 
   mURI = aURI;
 
-  return channel->AsyncOpen2(this);
+  if (nsContentUtils::IsSafeToRunScript()) {
+    return channel->AsyncOpen2(this);
+  }
+
+  nsContentUtils::AddScriptRunner(NS_NewRunnableFunction(
+      [self = RefPtr{this}, channel]() {
+        nsExternalResourceMap& map =
+            self->mDisplayDocument->ExternalResourceMap();
+        if (map.HaveShutDown() || NS_SUCCEEDED(channel->AsyncOpen2(self))) {
+          return;
+        }
+        // Same handling as for a synchronous AsyncOpen failure in
+        // ExternalResourceMap::RequestResource: make sure we don't thrash
+        // things by trying this load again, since chances are it failed for
+        // good reasons (security check, etc).
+        const nsCOMPtr<nsIURI> uri = self->mURI;
+        const RefPtr<nsIDocument> displayDocument = self->mDisplayDocument;
+        map.AddExternalResource(uri, nullptr, nullptr, displayDocument);
+      }));
+  return NS_OK;
 }
 
 NS_IMPL_ISUPPORTS(nsExternalResourceMap::LoadgroupCallbacks,

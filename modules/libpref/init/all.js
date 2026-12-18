@@ -2729,7 +2729,7 @@ pref("layout.css.container-queries.enabled", true);
 pref("layout.css.nesting.enabled", true);
 
 // Should getComputedStyle return serialized values for shorthand properties?
-pref("layout.css.computed-style.shorthands", true);
+pref("layout.css.computed-style.shorthands", false);
 
 // Should getComputedStyle resolve and enumerate logical longhand properties?
 pref("layout.css.computed-style.logical-properties", true);
