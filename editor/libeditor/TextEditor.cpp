@@ -531,6 +531,11 @@ TextEditor::InsertBR(nsCOMPtr<nsIDOMNode>* outBRNode)
   NS_ENSURE_TRUE(outBRNode, NS_ERROR_NULL_POINTER);
   *outBRNode = nullptr;
 
+  if (!DispatchBeforeInputEvent(EditorInputType::insertLineBreak,
+                                EmptyString())) {
+    return NS_OK;
+  }
+
   // calling it text insertion to trigger moz br treatment by rules
   AutoRules beginRulesSniffing(this, EditAction::insertText, nsIEditor::eNext);
 
@@ -700,6 +705,11 @@ TextEditor::InsertText(const nsAString& aStringToInsert)
     return NS_ERROR_NOT_INITIALIZED;
   }
 
+  if (!DispatchBeforeInputEvent(EditorInputType::insertText,
+                                aStringToInsert)) {
+    return NS_OK;
+  }
+
   // Protect the edit rules object from dying
   nsCOMPtr<nsIEditRules> rules(mRules);
 
@@ -740,6 +750,11 @@ TextEditor::InsertLineBreak()
 {
   if (!mRules) {
     return NS_ERROR_NOT_INITIALIZED;
+  }
+
+  if (!DispatchBeforeInputEvent(EditorInputType::insertLineBreak,
+                                EmptyString())) {
+    return NS_OK;
   }
 
   // Protect the edit rules object from dying

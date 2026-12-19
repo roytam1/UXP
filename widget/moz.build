@@ -110,6 +110,7 @@ EXPORTS.mozilla += [
     'CommandList.h',
     'ContentCache.h',
     'ContentEvents.h',
+    'EditorInputType.h',
     'EventClassList.h',
     'EventForwards.h',
     'EventMessageList.h',
