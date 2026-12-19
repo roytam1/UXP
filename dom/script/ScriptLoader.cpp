@@ -975,6 +975,69 @@ HostResolveImportedModule(JSContext* aCx,
   aModuleOut.set(ms->ModuleRecord());
 }
 
+static bool
+HostImportMetaResolve(JSContext* aCx, unsigned aArgc, JS::Value* aVp)
+{
+  JS::CallArgs args = JS::CallArgsFromVp(aArgc, aVp);
+
+  JS::RootedObject callee(aCx, &args.callee());
+  JS::Value privateVal = js::GetFunctionNativeReserved(callee, 0);
+  if (privateVal.isUndefined()) {
+    JS_ReportErrorASCII(aCx, "Module script not found");
+    return false;
+  }
+
+  auto script = static_cast<LoadedScript*>(privateVal.toPrivate());
+  MOZ_DIAGNOSTIC_ASSERT(script);
+
+  RefPtr<ScriptLoader> loader = GetCurrentScriptLoader(aCx);
+  if (!loader) {
+    JS_ReportErrorASCII(aCx, "No script loader for import.meta.resolve");
+    return false;
+  }
+
+  // No argument: the module's own URL.
+  if (args.length() == 0) {
+    nsAutoCString url;
+    MOZ_ALWAYS_SUCCEEDS(script->BaseURL()->GetAsciiSpec(url));
+    JSString* str = JS_NewStringCopyZ(aCx, url.get());
+    if (!str) {
+      return false;
+    }
+    args.rval().setString(str);
+    return true;
+  }
+
+  JS::RootedString specifier(aCx, JS::ToString(aCx, args[0]));
+  if (!specifier) {
+    return false;
+  }
+
+  nsAutoJSString spec;
+  if (!spec.init(aCx, specifier)) {
+    return false;
+  }
+
+  auto result = ResolveModuleSpecifier(loader, script, spec);
+  if (result.isErr()) {
+    JS::Rooted<JS::Value> error(aCx);
+    if (NS_FAILED(HandleResolveFailure(aCx, script, spec, &error))) {
+      return false;
+    }
+    JS_SetPendingException(aCx, error);
+    return false;
+  }
+
+  nsAutoCString url;
+  MOZ_ALWAYS_SUCCEEDS(result.unwrap()->GetAsciiSpec(url));
+  JSString* str = JS_NewStringCopyZ(aCx, url.get());
+  if (!str) {
+    return false;
+  }
+  args.rval().setString(str);
+  return true;
+}
+
 bool
 HostPopulateImportMeta(JSContext* aCx, JS::Handle<JSObject*> aModule,
                        JS::Handle<JSObject*> aMetaObject)
@@ -988,6 +1051,7 @@ HostPopulateImportMeta(JSContext* aCx, JS::Handle<JSObject*> aModule,
   }
 
   auto script = static_cast<ModuleScript*>(value.toPrivate());
+  MOZ_DIAGNOSTIC_ASSERT(script);
   MOZ_DIAGNOSTIC_ASSERT(script->ModuleRecord() == aModule);
 
   nsAutoCString url;
@@ -1000,7 +1064,20 @@ HostPopulateImportMeta(JSContext* aCx, JS::Handle<JSObject*> aModule,
     return false;
   }
 
-  return JS_DefineProperty(aCx, aMetaObject, "url", urlString, JSPROP_ENUMERATE);
+  if (!JS_DefineProperty(aCx, aMetaObject, "url", urlString, JSPROP_ENUMERATE)) {
+    return false;
+  }
+
+  JSFunction* fun = js::NewFunctionWithReserved(aCx, HostImportMetaResolve, 1, 0, "resolve");
+  if (!fun) {
+    return false;
+  }
+
+  JS::RootedObject funObj(aCx, JS_GetFunctionObject(fun));
+  js::SetFunctionNativeReserved(funObj, 0, JS::PrivateValue(script));
+
+  return JS_DefineProperty(aCx, aMetaObject, "resolve", funObj,
+                           JSPROP_ENUMERATE);
 }
 
 bool HostImportModuleDynamically(JSContext* aCx,
