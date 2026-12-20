@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-#include "nsContainerCondition.h"
+#include "nsConditionTree.h"
 
 #include "nsString.h"
 
@@ -13,40 +13,40 @@ using namespace mozilla;
 // parentheses.  A right child of equal precedence gets them too, so that the
 // printed form parses back to the same tree.
 static uint8_t
-ConditionPrecedence(nsContainerCondition::Kind aKind)
+ConditionPrecedence(nsConditionTree::Kind aKind)
 {
   switch (aKind) {
-    case nsContainerCondition::eOr:
+    case nsConditionTree::eOr:
       return 1;
-    case nsContainerCondition::eAnd:
+    case nsConditionTree::eAnd:
       return 2;
-    case nsContainerCondition::eNot:
+    case nsConditionTree::eNot:
       return 3;
-    case nsContainerCondition::eFeature:
-    case nsContainerCondition::eStyle:
+    case nsConditionTree::eFeature:
+    case nsConditionTree::eStyle:
       return 4;
   }
   MOZ_ASSERT_UNREACHABLE("unexpected kind");
   return 4;
 }
 
-nsContainerCondition::nsContainerCondition(Kind aKind)
+nsConditionTree::nsConditionTree(Kind aKind)
   : mKind(aKind)
 {
 }
 
-/* static */ already_AddRefed<nsContainerCondition>
-nsContainerCondition::CreateFeature(const nsMediaExpression& aExpression)
+/* static */ already_AddRefed<nsConditionTree>
+nsConditionTree::CreateFeature(const nsMediaExpression& aExpression)
 {
-  RefPtr<nsContainerCondition> node = new nsContainerCondition(eFeature);
+  RefPtr<nsConditionTree> node = new nsConditionTree(eFeature);
   node->mExpression = aExpression;
   return node.forget();
 }
 
-/* static */ already_AddRefed<nsContainerCondition>
-nsContainerCondition::CreateStyle(const nsAString& aText, const ContainerStyleQuery& aQuery)
+/* static */ already_AddRefed<nsConditionTree>
+nsConditionTree::CreateStyle(const nsAString& aText, const StyleQuery& aQuery)
 {
-  RefPtr<nsContainerCondition> node = new nsContainerCondition(eStyle);
+  RefPtr<nsConditionTree> node = new nsConditionTree(eStyle);
   node->mStyle.AssignLiteral("style(");
   node->mStyle.Append(aText);
   node->mStyle.Append(')');
@@ -54,45 +54,45 @@ nsContainerCondition::CreateStyle(const nsAString& aText, const ContainerStyleQu
   return node.forget();
 }
 
-/* static */ already_AddRefed<nsContainerCondition>
-nsContainerCondition::CreateNot(already_AddRefed<nsContainerCondition> aOperand)
+/* static */ already_AddRefed<nsConditionTree>
+nsConditionTree::CreateNot(already_AddRefed<nsConditionTree> aOperand)
 {
-  RefPtr<nsContainerCondition> operand = aOperand;
+  RefPtr<nsConditionTree> operand = aOperand;
   if (!operand) {
     return nullptr;
   }
-  RefPtr<nsContainerCondition> node = new nsContainerCondition(eNot);
+  RefPtr<nsConditionTree> node = new nsConditionTree(eNot);
   if (!node->mOperands.AppendElement(operand)) {
     return nullptr;
   }
   return node.forget();
 }
 
-/* static */ already_AddRefed<nsContainerCondition>
-nsContainerCondition::CreateJunction(
-    Kind aKind, nsTArray<RefPtr<nsContainerCondition>>& aOperands)
+/* static */ already_AddRefed<nsConditionTree>
+nsConditionTree::CreateJunction(
+    Kind aKind, nsTArray<RefPtr<nsConditionTree>>& aOperands)
 {
   MOZ_ASSERT(aKind == eAnd || aKind == eOr);
   if (aOperands.IsEmpty()) {
     return nullptr;
   }
   if (aOperands.Length() == 1) {
-    RefPtr<nsContainerCondition> only = aOperands[0].forget();
+    RefPtr<nsConditionTree> only = aOperands[0].forget();
     aOperands.Clear();
     return only.forget();
   }
-  for (const RefPtr<nsContainerCondition>& operand : aOperands) {
+  for (const RefPtr<nsConditionTree>& operand : aOperands) {
     if (!operand) {
       return nullptr;
     }
   }
-  RefPtr<nsContainerCondition> node = new nsContainerCondition(aKind);
+  RefPtr<nsConditionTree> node = new nsConditionTree(aKind);
   node->mOperands.SwapElements(aOperands);
   return node.forget();
 }
 
-ContainerEval
-nsContainerCondition::Matches(nsContainerConditionEvaluator& aEvaluator) const
+ConditionEval
+nsConditionTree::Matches(nsConditionEvaluator& aEvaluator) const
 {
   switch (mKind) {
     case eFeature:
@@ -103,48 +103,48 @@ nsContainerCondition::Matches(nsContainerConditionEvaluator& aEvaluator) const
 
     case eNot:
       MOZ_ASSERT(mOperands.Length() == 1);
-      return NegateContainerEval(mOperands[0]->Matches(aEvaluator));
+      return NegateConditionEval(mOperands[0]->Matches(aEvaluator));
 
     case eAnd: {
       bool unknown = false;
-      for (const RefPtr<nsContainerCondition>& operand : mOperands) {
-        ContainerEval result = operand->Matches(aEvaluator);
-        if (result == ContainerEval::False) {
-          return ContainerEval::False;
+      for (const RefPtr<nsConditionTree>& operand : mOperands) {
+        ConditionEval result = operand->Matches(aEvaluator);
+        if (result == ConditionEval::False) {
+          return ConditionEval::False;
         }
-        if (result == ContainerEval::Unknown) {
+        if (result == ConditionEval::Unknown) {
           unknown = true;
         }
       }
-      return unknown ? ContainerEval::Unknown : ContainerEval::True;
+      return unknown ? ConditionEval::Unknown : ConditionEval::True;
     }
 
     case eOr: {
       bool unknown = false;
-      for (const RefPtr<nsContainerCondition>& operand : mOperands) {
-        ContainerEval result = operand->Matches(aEvaluator);
-        if (result == ContainerEval::True) {
-          return ContainerEval::True;
+      for (const RefPtr<nsConditionTree>& operand : mOperands) {
+        ConditionEval result = operand->Matches(aEvaluator);
+        if (result == ConditionEval::True) {
+          return ConditionEval::True;
         }
-        if (result == ContainerEval::Unknown) {
+        if (result == ConditionEval::Unknown) {
           unknown = true;
         }
       }
-      return unknown ? ContainerEval::Unknown : ContainerEval::False;
+      return unknown ? ConditionEval::Unknown : ConditionEval::False;
     }
   }
   MOZ_ASSERT_UNREACHABLE("unexpected kind");
-  return ContainerEval::False;
+  return ConditionEval::False;
 }
 
 uint32_t
-nsContainerCondition::CountLeaves() const
+nsConditionTree::CountLeaves() const
 {
   if (mKind == eFeature || mKind == eStyle) {
     return 1;
   }
   uint32_t count = 0;
-  for (const RefPtr<nsContainerCondition>& operand : mOperands) {
+  for (const RefPtr<nsConditionTree>& operand : mOperands) {
     count += operand->CountLeaves();
   }
   return count;
@@ -152,15 +152,15 @@ nsContainerCondition::CountLeaves() const
 
 static void
 AppendConditionToString(nsAString& aString,
-                        const nsContainerCondition& aCondition,
+                        const nsConditionTree& aCondition,
                         uint8_t aParentPrecedence, bool aRightChild)
 {
-  const nsContainerCondition::Kind kind = aCondition.GetKind();
+  const nsConditionTree::Kind kind = aCondition.GetKind();
   const uint8_t precedence = ConditionPrecedence(kind);
   bool parenthesize;
-  if (kind == nsContainerCondition::eStyle) {
+  if (kind == nsConditionTree::eStyle) {
     parenthesize = false;          // style() carries its own parentheses
-  } else if (kind == nsContainerCondition::eFeature) {
+  } else if (kind == nsConditionTree::eFeature) {
     parenthesize = true;           // <query-in-parens>
   } else {
     parenthesize = precedence < aParentPrecedence ||
@@ -172,24 +172,24 @@ AppendConditionToString(nsAString& aString,
   }
 
   switch (aCondition.GetKind()) {
-    case nsContainerCondition::eFeature:
+    case nsConditionTree::eFeature:
       AppendMediaExpressionToString(aString, aCondition.GetExpression());
       break;
 
-    case nsContainerCondition::eStyle:
+    case nsConditionTree::eStyle:
       aString.Append(aCondition.GetStyleText());
       break;
 
-    case nsContainerCondition::eNot:
+    case nsConditionTree::eNot:
       aString.AppendLiteral("not ");
       AppendConditionToString(aString, *aCondition.GetOperands()[0],
                               precedence, true);
       break;
 
-    case nsContainerCondition::eAnd:
-    case nsContainerCondition::eOr: {
-      const bool isAnd = aCondition.GetKind() == nsContainerCondition::eAnd;
-      const nsTArray<RefPtr<nsContainerCondition>>& operands =
+    case nsConditionTree::eAnd:
+    case nsConditionTree::eOr: {
+      const bool isAnd = aCondition.GetKind() == nsConditionTree::eAnd;
+      const nsTArray<RefPtr<nsConditionTree>>& operands =
         aCondition.GetOperands();
       for (uint32_t i = 0; i < operands.Length(); ++i) {
         if (i > 0) {
@@ -211,16 +211,16 @@ AppendConditionToString(nsAString& aString,
 }
 
 void
-nsContainerCondition::AppendToString(nsAString& aString) const
+nsConditionTree::AppendToString(nsAString& aString) const
 {
   AppendConditionToString(aString, *this, 0, false);
 }
 
 size_t
-nsContainerCondition::SizeOfExcludingThis(MallocSizeOf aMallocSizeOf) const
+nsConditionTree::SizeOfExcludingThis(MallocSizeOf aMallocSizeOf) const
 {
   size_t n = mOperands.ShallowSizeOfExcludingThis(aMallocSizeOf);
-  for (const RefPtr<nsContainerCondition>& operand : mOperands) {
+  for (const RefPtr<nsConditionTree>& operand : mOperands) {
     n += operand->SizeOfIncludingThis(aMallocSizeOf);
   }
   n += mStyle.SizeOfExcludingThisIfUnshared(aMallocSizeOf);
