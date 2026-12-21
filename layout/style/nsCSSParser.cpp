@@ -1099,7 +1099,9 @@ protected:
   // aWithoutOr forbids a top-level "or", which a media query naming a media
   // type does not allow.
   already_AddRefed<nsConditionTree> ParseCondition(bool aWithoutOr = false);
-  already_AddRefed<nsConditionTree> ParseConditionAnd();
+  // aSawAnd reports whether a bare "and" was actually consumed, so the caller
+  // can reject a following "or" without inspecting the tree shape.
+  already_AddRefed<nsConditionTree> ParseConditionAnd(bool* aSawAnd);
   already_AddRefed<nsConditionTree> ParseConditionTerm();
   // The nested parser that re-parses a style() body needs to reach
   // ParseStyleQueryDeclaration.
@@ -4432,15 +4434,28 @@ CSSParserImpl::ParseMediaQueryExpression(nsMediaExpression& aExpression,
       {
         AutoRestore<bool> autoRestore(mCalcAllowsTypedArithmetic);
         mCalcAllowsTypedArithmetic = true;
-        rv = ParseNonNegativeVariant(expr.mValue, VARIANT_LCALC,
-                                                nullptr) == CSSParseResult::Ok;
+        // A negative length is a valid value that simply compares as negative;
+        // Media Queries 4 dropped the non-negative restriction.
+        rv = ParseVariant(expr.mValue, VARIANT_LCALC, nullptr) ==
+             CSSParseResult::Ok;
       }
       break;
     case nsMediaFeature::eInteger:
     case nsMediaFeature::eBoolInteger:
       {
+        // A fractional value is a <number>, not an <integer>.  It still parses,
+        // but the expression has to stay unknown rather than compare, so
+        // "(color: 1.0)" neither matches nor fails.  Failing the arm here
+        // already gets that: the caller keeps the group as general-enclosed.
+        if (!GetToken(true)) {
+          REPORT_UNEXPECTED_EOF(PEMQExpressionEOF);
+          return false;
+        }
+        const bool fractional =
+          eCSSToken_Number == mToken.mType && !mToken.mIntegerValid;
+        UngetToken();
         CSSParseResult result =
-          ParseNonNegativeVariant(expr.mValue, VARIANT_INTEGER, nullptr);
+          ParseVariant(expr.mValue, VARIANT_INTEGER, nullptr);
         if (result == CSSParseResult::Error) {
           // The failing calc() parse already consumed the closing paren, so the
           // shared SkipUntil(')') below would skip past it.
@@ -4448,11 +4463,17 @@ CSSParserImpl::ParseMediaQueryExpression(nsMediaExpression& aExpression,
           return false;
         }
         rv = result == CSSParseResult::Ok;
-        // Enforce extra restrictions for eBoolInteger
-        if (rv &&
-            feature->mValueType == nsMediaFeature::eBoolInteger &&
-            expr.mValue.GetIntValue() > 1)
+        if (rv && fractional) {
           rv = false;
+        }
+        // A negative <integer> is fine for eInteger, but <mq-boolean> is 0 or 1
+        // only, so an out-of-range value parses and stays unknown.
+        if (rv && feature->mValueType == nsMediaFeature::eBoolInteger) {
+          const int32_t value = expr.mValue.GetIntValue();
+          if (value < 0 || value > 1) {
+            rv = false;
+          }
+        }
       }
       break;
     case nsMediaFeature::eFloat:
@@ -4502,17 +4523,18 @@ CSSParserImpl::ParseMediaQueryExpression(nsMediaExpression& aExpression,
       rv = GetToken(true);
       if (!rv)
         break;
-      rv = mToken.mType == eCSSToken_Dimension && mToken.mNumber > 0.0f;
+      rv = mToken.mType == eCSSToken_Dimension && mToken.mNumber >= 0.0f;
       if (!rv) {
         UngetToken();
         break;
       }
-      // No worries about whether unitless zero is allowed, since the
-      // value must be positive (and we checked that above).
+      // Zero resolution is allowed; a unitless zero is still not, since the
+      // token has to be a dimension.
       NS_ASSERTION(!mToken.mIdent.IsEmpty(), "unit lied");
       if (mToken.mIdent.LowerCaseEqualsLiteral("dpi")) {
         expr.mValue.SetFloatValue(mToken.mNumber, eCSSUnit_Inch);
-      } else if (mToken.mIdent.LowerCaseEqualsLiteral("dppx")) {
+      } else if (mToken.mIdent.LowerCaseEqualsLiteral("dppx") ||
+                 mToken.mIdent.LowerCaseEqualsLiteral("x")) {
         expr.mValue.SetFloatValue(mToken.mNumber, eCSSUnit_Pixel);
       } else if (mToken.mIdent.LowerCaseEqualsLiteral("dpcm")) {
         expr.mValue.SetFloatValue(mToken.mNumber, eCSSUnit_Centimeter);
@@ -4949,12 +4971,37 @@ CSSParserImpl::ParseContainerQueries(
 // <container-condition> = not <query-in-parens>
 //                      | <query-in-parens> [ [and <query-in-parens>]* |
 //                                            [or <query-in-parens>]* ]
-// and binds tighter than or, which is lenient but never changes the meaning of
-// a well-formed condition.
+// "not" is an alternative to the junctions, not an operand of one, and the two
+// junction kinds do not mix without parentheses.
 already_AddRefed<nsConditionTree>
 CSSParserImpl::ParseCondition(bool aWithoutOr)
 {
-  RefPtr<nsConditionTree> first = ParseConditionAnd();
+  // A leading "not" takes exactly one <media-in-parens> and ends the
+  // condition, so nothing may follow it.
+  if (!GetToken(true)) {
+    return nullptr;
+  }
+  if (eCSSToken_Ident == mToken.mType &&
+      mToken.mIdent.LowerCaseEqualsLiteral("not")) {
+    // The operand of "not" is a <media-in-parens>, never another "not".
+    if (!GetToken(true)) {
+      return nullptr;
+    }
+    if (eCSSToken_Ident == mToken.mType &&
+        mToken.mIdent.LowerCaseEqualsLiteral("not")) {
+      return nullptr;
+    }
+    UngetToken();
+    RefPtr<nsConditionTree> operand = ParseConditionTerm();
+    if (!operand) {
+      return nullptr;
+    }
+    return nsConditionTree::CreateNot(operand.forget());
+  }
+  UngetToken();
+
+  bool sawAnd = false;
+  RefPtr<nsConditionTree> first = ParseConditionAnd(&sawAnd);
   if (!first) {
     return nullptr;
   }
@@ -4970,11 +5017,20 @@ CSSParserImpl::ParseCondition(bool aWithoutOr)
     UngetToken();
     return first.forget();
   }
+  if (sawAnd) {
+    // Every <media-or> operand is a <media-in-parens>, but the "and" junction
+    // already consumed unparenthesised terms, so "(a) and (b) or (c)" is
+    // invalid.  Fail rather than returning the tree: the "or" is gone, so a
+    // container prelude would otherwise read the next term as a new pair and
+    // keep the rule alive as a disjunction.
+    REPORT_UNEXPECTED_TOKEN(PEGatherMediaNotComma);
+    return nullptr;
+  }
 
   nsTArray<RefPtr<nsConditionTree>> operands;
   operands.AppendElement(first);
   for (;;) {
-    RefPtr<nsConditionTree> next = ParseConditionAnd();
+    RefPtr<nsConditionTree> next = ParseConditionAnd(nullptr);
     if (!next) {
       return nullptr;
     }
@@ -4993,7 +5049,7 @@ CSSParserImpl::ParseCondition(bool aWithoutOr)
 }
 
 already_AddRefed<nsConditionTree>
-CSSParserImpl::ParseConditionAnd()
+CSSParserImpl::ParseConditionAnd(bool* aSawAnd)
 {
   nsTArray<RefPtr<nsConditionTree>> operands;
   for (;;) {
@@ -5010,6 +5066,9 @@ CSSParserImpl::ParseConditionAnd()
       UngetToken();
       break;
     }
+  }
+  if (aSawAnd) {
+    *aSawAnd = operands.Length() > 1;
   }
   return nsConditionTree::CreateJunction(nsConditionTree::eAnd,
                                               operands);
@@ -5136,13 +5195,6 @@ CSSParserImpl::ParseConditionTerm()
   }
 
   if (eCSSToken_Ident == mToken.mType) {
-    if (mToken.mIdent.LowerCaseEqualsLiteral("not")) {
-      RefPtr<nsConditionTree> operand = ParseConditionTerm();
-      if (!operand) {
-        return nullptr;
-      }
-      return nsConditionTree::CreateNot(operand.forget());
-    }
     // style(...) is a leaf whose body is kept as written.  No lookahead is
     // needed: "style" cannot be anything else at this position.
     if (mToken.mIdent.LowerCaseEqualsLiteral("style")) {
