@@ -462,7 +462,7 @@ nsComputedDOMStyle::GetPropertyValue(const nsAString& aPropertyName,
     }
     if (prop != eCSSProperty_UNKNOWN &&
         prop != eCSSProperty_all &&
-        nsCSSProps::IsShorthand(prop)) {
+        nsCSSProps::IsRealShorthand(prop)) {
       GetShorthandPropertyValue(prop, aReturn);
     }
   }
