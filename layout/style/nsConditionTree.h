@@ -135,7 +135,14 @@ using ConditionSet = nsTArray<ConditionGroup>;
 class nsConditionTree final
 {
 public:
-  enum Kind : uint8_t { eFeature, eStyle, eNot, eAnd, eOr };
+  enum Kind : uint8_t {
+    eFeature,
+    eStyle,
+    eGeneralEnclosed,
+    eNot,
+    eAnd,
+    eOr
+  };
 
   NS_INLINE_DECL_REFCOUNTING(nsConditionTree)
 
@@ -144,6 +151,10 @@ public:
   // A style() query: aText is the body as written, aQuery the parsed form.
   static already_AddRefed<nsConditionTree>
   CreateStyle(const nsAString& aText, const StyleQuery& aQuery);
+  // A <general-enclosed> leaf.  aText is the whole construct as written,
+  // function name and parentheses included.
+  static already_AddRefed<nsConditionTree>
+  CreateGeneralEnclosed(const nsAString& aText);
   static already_AddRefed<nsConditionTree>
   CreateNot(already_AddRefed<nsConditionTree> aOperand);
   // Consumes aOperands.  Returns the single operand unwrapped when only one is
@@ -176,6 +187,12 @@ public:
     return mStyleQuery;
   }
 
+  const nsString& GetGeneralEnclosedText() const
+  {
+    MOZ_ASSERT(mKind == eGeneralEnclosed);
+    return mGeneralEnclosed;
+  }
+
   ConditionEval Matches(nsConditionEvaluator& aEvaluator) const;
 
   void AppendToString(nsAString& aString) const;
@@ -199,6 +216,8 @@ private:
   nsString mStyle;
   // Only meaningful for eStyle.
   StyleQuery mStyleQuery;
+  // Only meaningful for eGeneralEnclosed; includes its own parentheses.
+  nsString mGeneralEnclosed;
   // Exactly one operand for eNot, two or more for eAnd and eOr.
   nsTArray<RefPtr<nsConditionTree>> mOperands;
 };

@@ -23,6 +23,7 @@ class nsIURI;
 struct nsCSSSelectorList;
 class nsMediaList;
 class nsMediaQuery;
+struct nsMediaExpression;
 struct ConditionPair;
 class nsCSSKeyframeRule;
 class nsCSSValue;
@@ -179,6 +180,15 @@ public:
    */
   bool ParseStyleQueryDeclaration(const nsAString& aText,
                                   StyleQuery& aQuery);
+
+  /**
+   * Parse a captured, parenthesised group as a size feature.  aInContainer
+   * carries the container-only feature filter across to the throwaway parser
+   * this runs on.  Returns false if the group is not a feature.
+   */
+  bool ParseMediaQueryExpressionFromText(const nsAString& aText,
+                                         bool aInContainer,
+                                         nsMediaExpression& aExpression);
 
   /*
    * Parse aBuffer into a list of media queries and their associated values,

@@ -867,14 +867,24 @@ nsMediaQuery::Matches(nsPresContext* aPresContext,
   if (mHadUnknownExpression)
     return false;
 
-  bool match =
-    mMediaType == aPresContext->Medium() || mMediaType == nsGkAtoms::all;
-  if (match && mCondition) {
+  // The query as a whole is the media type test conjoined with the condition
+  // tree, so evaluate it in three-valued logic: an unknown condition must not
+  // be flattened to false before mNegated is applied, or "not unknown" would
+  // come out true instead of unknown.
+  ConditionEval eval =
+    (mMediaType == aPresContext->Medium() || mMediaType == nsGkAtoms::all)
+      ? ConditionEval::True : ConditionEval::False;
+
+  if (eval == ConditionEval::True && mCondition) {
     MediaConditionEvaluator evaluator(aPresContext, aKey);
-    match = mCondition->Matches(evaluator) == ConditionEval::True;
+    eval = mCondition->Matches(evaluator);
   }
 
-  return match == !mNegated;
+  if (mNegated) {
+    eval = NegateConditionEval(eval);
+  }
+
+  return eval == ConditionEval::True;
 }
 
 NS_INTERFACE_MAP_BEGIN_CYCLE_COLLECTION(nsMediaList)

@@ -1108,9 +1108,14 @@ protected:
   bool ParseStyleQueryDeclarationInner(StyleQuery& aQuery);
   bool ParseStyleQueryDeclaration(const nsAString& aText,
                                   StyleQuery& aQuery);
+  bool ParseMediaQueryExpressionFromText(const nsAString& aText,
+                                         bool aInContainer,
+                                         nsMediaExpression& aExpression);
   bool ParseContainerQueryList(nsTArray<ConditionPair>& aConditions);
   // Captures the body of a style() query up to its closing parenthesis.
   bool CaptureStyleQueryText(nsAutoString& aText);
+  // Captures a whole parenthesised group, mToken holding its first token.
+  bool CaptureEnclosedText(nsAutoString& aText);
   bool ParseMozDocumentRule(RuleAppendFunc aAppendFunc, void* aProcessData);
   bool ParseNameSpaceRule(RuleAppendFunc aAppendFunc, void* aProcessData);
   void ProcessNameSpace(const nsString& aPrefix,
@@ -4989,6 +4994,96 @@ CSSParserImpl::ParseConditionAnd()
                                               operands);
 }
 
+// Rebuild the rest of a parenthesised group into aText, up to and including
+// the ')' that closes it.  mToken holds the first token inside the group and
+// is consumed here; the outermost group is already open.
+//
+// The text is both kept for serialisation and parsed a second time, so the
+// source's own spacing is reproduced: the gap between one token's end and the
+// next one's start is exactly the whitespace or comment that was written
+// there.  Tokens carry their own escaping, so an ident that needed an escape
+// comes back out as the same token.
+//
+// <any-value> excludes ';' and '!' at every level and excludes unmatched ')',
+// ']' and '}', so the bracket and brace counters decide whether the group is
+// general-enclosed at all.
+bool
+CSSParserImpl::CaptureEnclosedText(nsAutoString& aText)
+{
+  uint32_t depth = 1;
+  uint32_t brackets = 0;
+  uint32_t braces = 0;
+  uint32_t prevEnd = mScanner->GetTokenOffset();
+  for (;;) {
+    if (mToken.IsSymbol('(')) {
+      ++depth;
+    } else if (mToken.IsSymbol(')')) {
+      --depth;
+    } else if (mToken.IsSymbol('[')) {
+      ++brackets;
+    } else if (mToken.IsSymbol(']')) {
+      if (!brackets) {
+        return false;
+      }
+      --brackets;
+    } else if (mToken.IsSymbol('{')) {
+      ++braces;
+    } else if (mToken.IsSymbol('}')) {
+      if (!braces) {
+        return false;
+      }
+      --braces;
+    } else if (mToken.IsSymbol(';') || mToken.IsSymbol('!')) {
+      return false;
+    }
+    if (mScanner->GetTokenOffset() > prevEnd) {
+      aText.Append(' ');
+    }
+    mToken.AppendToString(aText);
+    if (mToken.IsSymbol(')') && depth == 0) {
+      // A '[' or '{' still open makes this ')' unmatched too.
+      return !brackets && !braces;
+    }
+    prevEnd = mScanner->GetTokenEndOffset();
+    if (!GetToken(true)) {
+      return false;
+    }
+  }
+}
+
+// Parse a captured group as a size feature.  It runs on a throwaway parser, so
+// the feature rules stay in ParseMediaQueryExpression instead of being
+// duplicated in the term parser; a group that is not a feature is not an
+// error, the caller keeps it as general-enclosed instead.
+bool
+CSSParserImpl::ParseMediaQueryExpressionFromText(const nsAString& aText,
+                                                 bool aInContainer,
+                                                 nsMediaExpression& aExpression)
+{
+  nsCSSScanner scanner(aText, 0);
+  css::ErrorReporter reporter(scanner, mSheet, mChildLoader, nullptr);
+  InitScanner(scanner, reporter, nullptr, nullptr, nullptr);
+  mSection = eCSSSection_General;
+  // A fresh parser starts with mInContainer false; the capture has to be read
+  // under the same rules as the group it came from.
+  mInContainer = aInContainer;
+
+  // Nothing here is a parse error in its own right: the caller keeps a group
+  // that does not parse as a feature as general-enclosed, so every report this
+  // sub-parse makes would describe a construct that is still valid.
+  const bool oldSuppressErrors = mSuppressErrors;
+  mSuppressErrors = true;
+  bool ok = ParseMediaQueryExpression(aExpression, false);
+  // The capture holds exactly one group, so anything left over means the
+  // feature did not account for all of it.
+  if (ok && GetToken(true)) {
+    ok = false;
+  }
+  mSuppressErrors = oldSuppressErrors;
+  ReleaseScanner();
+  return ok;
+}
+
 // <query-in-parens> = ( <container-condition> ) | <size-feature>
 already_AddRefed<nsConditionTree>
 CSSParserImpl::ParseConditionTerm()
@@ -5006,6 +5101,17 @@ CSSParserImpl::ParseConditionTerm()
       return nullptr;
     }
     return CreateStyleCondition(text);
+  }
+
+  // Any other function is general-enclosed.  A function token can never be a
+  // size feature, so there is nothing to look up: keep the text and never
+  // match.  Captured here, before the body is consumed by anything else.
+  if (eCSSToken_Function == mToken.mType) {
+    nsAutoString text;
+    if (!CaptureEnclosedText(text)) {
+      return nullptr;
+    }
+    return nsConditionTree::CreateGeneralEnclosed(text);
   }
 
   if (eCSSToken_Ident == mToken.mType) {
@@ -5075,16 +5181,26 @@ CSSParserImpl::ParseConditionTerm()
     return inner.forget();
   }
 
-  // The leaf stays with ParseMediaQueryExpression, so eContainerFeaturesOnly,
-  // range syntax and the min-/max- rejection keep living in one place.  The
-  // feature name is deliberately left consumed: aParenConsumed means the
-  // expression parser takes it from mToken instead of reading it, so ungetting
-  // it as well would hand it to the parser's *next* GetToken.
-  nsMediaExpression expression;
-  if (!ParseMediaQueryExpression(expression, true)) {
+  // The group is captured as text and re-parsed as a size feature, so
+  // eContainerFeaturesOnly, the range syntax and the min-/max- rejection keep
+  // living in one place in ParseMediaQueryExpression.  Capturing first is also
+  // what makes the fallback possible: the expression parser consumes through
+  // the closing parenthesis on every failure path, so there would be nothing
+  // left to keep by the time it returns false.
+  nsAutoString text;
+  text.Append('(');
+  if (!CaptureEnclosedText(text)) {
     return nullptr;
   }
-  return nsConditionTree::CreateFeature(expression);
+  nsMediaExpression expression;
+  nsCSSParser parser;
+  if (parser.ParseMediaQueryExpressionFromText(text, mInContainer,
+                                               expression)) {
+    return nsConditionTree::CreateFeature(expression);
+  }
+  // Not a feature, so general-enclosed: unknown, never matched, kept as
+  // written.
+  return nsConditionTree::CreateGeneralEnclosed(text);
 }
 
 // Turn a captured style() body into a condition.  The capture has already
@@ -21384,6 +21500,16 @@ nsCSSParser::ParseStyleQueryDeclaration(const nsAString& aText,
 {
   return static_cast<CSSParserImpl*>(mImpl)->ParseStyleQueryDeclaration(aText,
                                                                        aQuery);
+}
+
+// Wrapper for ParseConditionTerm's feature leaf, for the same reason as above.
+bool
+nsCSSParser::ParseMediaQueryExpressionFromText(const nsAString& aText,
+                                               bool aInContainer,
+                                               nsMediaExpression& aExpression)
+{
+  return static_cast<CSSParserImpl*>(mImpl)->
+    ParseMediaQueryExpressionFromText(aText, aInContainer, aExpression);
 }
 
 // Recycling of parser implementation objects

@@ -24,6 +24,7 @@ ConditionPrecedence(nsConditionTree::Kind aKind)
       return 3;
     case nsConditionTree::eFeature:
     case nsConditionTree::eStyle:
+    case nsConditionTree::eGeneralEnclosed:
       return 4;
   }
   MOZ_ASSERT_UNREACHABLE("unexpected kind");
@@ -51,6 +52,14 @@ nsConditionTree::CreateStyle(const nsAString& aText, const StyleQuery& aQuery)
   node->mStyle.Append(aText);
   node->mStyle.Append(')');
   node->mStyleQuery = aQuery;
+  return node.forget();
+}
+
+/* static */ already_AddRefed<nsConditionTree>
+nsConditionTree::CreateGeneralEnclosed(const nsAString& aText)
+{
+  RefPtr<nsConditionTree> node = new nsConditionTree(eGeneralEnclosed);
+  node->mGeneralEnclosed.Assign(aText);
   return node.forget();
 }
 
@@ -101,6 +110,13 @@ nsConditionTree::Matches(nsConditionEvaluator& aEvaluator) const
     case eStyle:
       return aEvaluator.EvaluateStyle(*this);
 
+    case eGeneralEnclosed:
+      // Nothing here understands it, so it can never be answered.  Unknown
+      // rather than false: <general-enclosed> is assigned unknown, and the
+      // conditions use Kleene logic so that "not foo(bar)" stays unknown
+      // instead of turning into a match.
+      return ConditionEval::Unknown;
+
     case eNot:
       MOZ_ASSERT(mOperands.Length() == 1);
       return NegateConditionEval(mOperands[0]->Matches(aEvaluator));
@@ -140,7 +156,7 @@ nsConditionTree::Matches(nsConditionEvaluator& aEvaluator) const
 uint32_t
 nsConditionTree::CountLeaves() const
 {
-  if (mKind == eFeature || mKind == eStyle) {
+  if (mKind == eFeature || mKind == eStyle || mKind == eGeneralEnclosed) {
     return 1;
   }
   uint32_t count = 0;
@@ -158,8 +174,9 @@ AppendConditionToString(nsAString& aString,
   const nsConditionTree::Kind kind = aCondition.GetKind();
   const uint8_t precedence = ConditionPrecedence(kind);
   bool parenthesize;
-  if (kind == nsConditionTree::eStyle) {
-    parenthesize = false;          // style() carries its own parentheses
+  if (kind == nsConditionTree::eStyle ||
+      kind == nsConditionTree::eGeneralEnclosed) {
+    parenthesize = false;          // both carry their own parentheses
   } else if (kind == nsConditionTree::eFeature) {
     parenthesize = true;           // <query-in-parens>
   } else {
@@ -178,6 +195,10 @@ AppendConditionToString(nsAString& aString,
 
     case nsConditionTree::eStyle:
       aString.Append(aCondition.GetStyleText());
+      break;
+
+    case nsConditionTree::eGeneralEnclosed:
+      aString.Append(aCondition.GetGeneralEnclosedText());
       break;
 
     case nsConditionTree::eNot:
@@ -226,5 +247,6 @@ nsConditionTree::SizeOfExcludingThis(MallocSizeOf aMallocSizeOf) const
   n += mStyle.SizeOfExcludingThisIfUnshared(aMallocSizeOf);
   n += mStyleQuery.mName.SizeOfExcludingThisIfUnshared(aMallocSizeOf);
   n += mStyleQuery.mValueText.SizeOfExcludingThisIfUnshared(aMallocSizeOf);
+  n += mGeneralEnclosed.SizeOfExcludingThisIfUnshared(aMallocSizeOf);
   return n;
 }
