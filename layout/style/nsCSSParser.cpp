@@ -2711,12 +2711,11 @@ CSSParserImpl::ParseSourceSizeList(const nsAString& aBuffer,
         break;
       }
 
-      if (hitStop) {
-        // Empty conditions (e.g. just a bare value) should be treated as always
-        // matching (a query with no expressions fails to match, so a negated one
-        // always matches.)
-        query->SetNegated();
-      }
+      // No condition at all, just a bare value.  The query is already type
+      // "all" with no condition, which matches; negating it would make it
+      // "not all", which is exactly what fails to match.  This also keeps
+      // AppendToString's "no not or only when the type is omitted" assertion
+      // honest.
 
       // https://html.spec.whatwg.org/multipage/embedded-content.html#source-size-value
       // Percentages are not allowed in a <source-size-value>, to avoid
@@ -4168,18 +4167,34 @@ CSSParserImpl::ParseMediaQuery(eMediaQueryType aQueryType,
 
   // A named media type forbids a top-level "or" in the condition.
   RefPtr<nsConditionTree> condition;
+  CSSParserInputState beforeCondition;
   if (haveCondition) {
+    SaveInputState(beforeCondition);
     condition = ParseCondition(!typeOmitted && !singleCondition);
   }
   if (haveCondition && !condition) {
     OUTPUT_ERROR();
-    query->SetHadUnknownExpression();
-    // Keep the query in the list rather than dropping it, and leave the caller
-    // at the block so the rule still parses.
-    SkipUntil('{');
-    UngetToken();
-    *aHitStop = true;
-    return true;
+    if (singleCondition) {
+      // A <source-size> may have no condition at all, only the value, and the
+      // failed parse has eaten the start of it.  Rewind and report a stop so
+      // the caller reads the value; it flags the entry if that fails too.
+      RestoreSavedInputState(beforeCondition);
+      *aHitStop = true;
+      return true;
+    }
+    if (inAtRule) {
+      // Keep the query in the list rather than dropping it, and leave the
+      // caller at the block so the rule still parses.
+      query->SetHadUnknownExpression();
+      SkipUntil('{');
+      UngetToken();
+      *aHitStop = true;
+      return true;
+    }
+    // Outside an at-rule there is no block to skip to, so the caller owns the
+    // recovery: GatherMedia skips to the next comma and marks the query
+    // unknown, and ParseSourceSizeList skips the entry.
+    return false;
   }
   if (condition) {
     query->SetCondition(condition.forget());
@@ -4204,8 +4219,14 @@ CSSParserImpl::ParseMediaQuery(eMediaQueryType aQueryType,
       UngetToken();
       break;
     }
-    if (!singleCondition && mToken.IsSymbol(',')) {
-      // Done with the condition for this query
+    // A sizes entry's value follows the condition, so hand the token back for
+    // the caller to read.  A query list ends at the comma instead, and the
+    // comma stays consumed.
+    if (singleCondition) {
+      UngetToken();
+      break;
+    }
+    if (mToken.IsSymbol(',')) {
       break;
     }
     REPORT_UNEXPECTED_TOKEN(PEGatherMediaNotComma);
