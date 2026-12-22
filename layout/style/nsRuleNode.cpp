@@ -4506,6 +4506,15 @@ struct SetFontSizeCalcOps : public css::BasicCoordCalcOps,
   {
   }
 
+  float ComputeNumber(const nsCSSValue& aValue)
+  {
+    if (aValue.GetUnit() == eCSSUnit_Number) {
+      return aValue.GetFloatValue();
+    }
+    FloatLengthCalcOps ops(mStyleContext, mPresContext, mConditions);
+    return ComputeCalc(aValue, ops);
+  }
+
   result_type ComputeLeafValue(const nsCSSValue& aValue)
   {
     nscoord size;
