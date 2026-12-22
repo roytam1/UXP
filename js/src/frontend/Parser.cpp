@@ -2299,6 +2299,15 @@ Parser<FullParseHandler>::moduleBody(ModuleSharedContext* modulesc)
         p->value()->setClosedOver();
     }
 
+    // Reserve an environment slot for the "*namespace*" pseudo-binding and mark
+    // it as closed over. It holds this module's namespace object if another
+    // module exports that with |export * as ns from "mod"|, which is not known
+    // until modules are linked.
+    HandlePropertyName namespaceName = context->names().starNamespaceStar;
+    if (!noteDeclaredName(namespaceName, DeclarationKind::Const, pos()))
+        return null();
+    modulepc.varScope().lookupDeclaredName(namespaceName)->value()->setClosedOver();
+
     ParseNode* node = stmtList;
     if (!FoldConstants(context, &node, this)) {
         return null();
@@ -5666,13 +5675,44 @@ Parser<ParseHandler>::exportBatch(uint32_t begin)
     if (!kid)
         return null();
 
-    // Handle the form |export *| by adding a special export batch
-    // specifier to the list.
-    NullaryNodeType exportSpec = handler.newNullary(PNK_EXPORT_BATCH_SPEC, JSOP_NOP, pos());
-    if (!exportSpec)
+    TokenPos starPos = pos();
+
+    bool foundAs;
+    if (!tokenStream.matchToken(&foundAs, TOK_AS))
         return null();
 
-    handler.addList(kid, exportSpec);
+    if (foundAs) {
+        // Handle the form |export * as ns| by adding an export specifier whose
+        // binding name is "*", like the import specifier for |import * as ns|.
+        if (!mustMatchToken(TokenKindIsPossibleIdentifierName, JSMSG_NO_EXPORT_NAME)) {
+            return null();
+        }
+
+        NameNodeType bindingName = newName(context->names().star, starPos);
+        if (!bindingName)
+            return null();
+
+        NameNodeType exportName = newName(tokenStream.currentName());
+        if (!exportName)
+            return null();
+
+        if (!checkExportedNameForClause(exportName))
+            return null();
+
+        BinaryNodeType exportSpec = handler.newBinary(PNK_EXPORT_SPEC, bindingName, exportName);
+        if (!exportSpec)
+            return null();
+
+        handler.addList(kid, exportSpec);
+    } else {
+        // Handle the form |export *| by adding a special export batch
+        // specifier to the list.
+        NullaryNodeType exportSpec = handler.newNullary(PNK_EXPORT_BATCH_SPEC, JSOP_NOP, starPos);
+        if (!exportSpec)
+            return null();
+
+        handler.addList(kid, exportSpec);
+    }
 
     if (!mustMatchToken(TOK_FROM, JSMSG_FROM_AFTER_EXPORT_STAR)) {
         return null();

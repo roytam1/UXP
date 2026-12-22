@@ -240,6 +240,34 @@ program([
 
 program([
     exportDeclaration(
+        null,
+        [
+            exportSpecifier(
+                ident("*"),
+                ident("ns")
+            )
+        ],
+        lit("a"),
+        false
+    )
+]).assert(parseAsModule("export * as ns from 'a'"));
+
+program([
+    exportDeclaration(
+        null,
+        [
+            exportSpecifier(
+                ident("*"),
+                ident("default")
+            )
+        ],
+        lit("a"),
+        false
+    )
+]).assert(parseAsModule("export * as default from 'a'"));
+
+program([
+    exportDeclaration(
         functionDeclaration(
             ident("f"),
             [],
@@ -458,6 +486,25 @@ assertThrowsInstanceOf(function () {
 assertThrowsInstanceOf(function () {
     parseAsModule("export * from 'b' f();");
 }, SyntaxError);
+
+for (let source of [
+    "export * as",
+    "export * as ns",
+    "export * as ns;",
+    "export * as from 'a'",
+    "export * as * from 'a'",
+    "export * as 1 from 'a'",
+    "export * as a, b from 'a'",
+    "export * as ns from a",
+    "export * ns from 'a'",
+    "export { * as ns } from 'a'",
+    "export * as ns from 'a'; export * as ns from 'b'",
+    "export let ns; export * as ns from 'a'",
+    "export default 1; export * as default from 'a'",
+    "{ export * as ns from 'a' }"
+]) {
+    assertThrowsInstanceOf(() => parseAsModule(source), SyntaxError);
+}
 
 assertThrowsInstanceOf(function() {
     parseAsModule("export {}\nfrom ()");

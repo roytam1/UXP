@@ -94,6 +94,10 @@ testIndirectExportEntries(
     []);
 
 testIndirectExportEntries(
+    'export * as ns from "mod";',
+    [{exportName: 'ns', moduleRequest: 'mod', importName: '*', localName: null}]);
+
+testIndirectExportEntries(
     'import {v as x} from "mod"; export {x as y};',
     [{exportName: 'y', moduleRequest: 'mod', importName: 'v', localName: null}]);
 
@@ -119,3 +123,7 @@ testStarExportEntries(
 testStarExportEntries(
     'export * from "mod";',
     [{exportName: null, moduleRequest: 'mod', importName: '*', localName: null}]);
+
+testStarExportEntries(
+    'export * as ns from "mod";',
+    []);

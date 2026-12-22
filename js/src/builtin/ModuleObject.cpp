@@ -1359,10 +1359,12 @@ ModuleBuilder::buildTables()
                         return false;
                 }
             }
-        } else if (exp->importName() == cx_->names().star) {
+        } else if (exp->importName() == cx_->names().star && !exp->exportName()) {
             if (!starExportEntries_.append(exp))
                 return false;
         } else {
+            // This includes |export * as ns from "mod"|, whose import name is
+            // "*" but which exports a single name.
             MOZ_ASSERT(exp->lineNumber());
             if (!indirectExportEntries_.append(exp))
                 return false;
