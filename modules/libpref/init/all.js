@@ -2538,7 +2538,7 @@ pref("layout.css.transition.enabled", true);
 
 // Is support for CSS Filters enabled?
 pref("layout.css.filters.enabled", true);
-pref("layout.css.backdrop-filter.enabled", false);
+pref("layout.css.backdrop-filter.enabled", true);
 
 // Is support for scrollbar-width property enabled?
 pref("layout.css.scrollbar-width.enabled", true);
