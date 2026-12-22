@@ -2587,6 +2587,22 @@ nsIFrame::BuildDisplayListForStackingContext(nsDisplayListBuilder* aBuilder,
                                        0.0f, /* aForceActive = */ false));
   }
 
+  /* Wrap backdrop-filter before fixed/sticky positioning so the backdrop
+   * container stays in sync with the positioned element.
+   */
+  if (useBackdropFilter) {
+    DisplayListClipState::AutoSaveRestore backdropClipState(aBuilder);
+    backdropClipState.Clear();
+    nscoord radii[8];
+    if (GetBorderRadii(radii)) {
+      nsRect borderBox(aBuilder->ToReferenceFrame(this), GetSize());
+      backdropClipState.ClipContainingBlockDescendants(borderBox, radii);
+    }
+    resultList.AppendNewToTop(
+      new (aBuilder) nsDisplayBackdropFilter(aBuilder, this, &resultList,
+                                             containerItemScrollClip));
+  }
+
   /* If we have sticky positioning, wrap it in a sticky position item.
    */
   if (useFixedPosition) {
@@ -2607,19 +2623,6 @@ nsIFrame::BuildDisplayListForStackingContext(nsDisplayListBuilder* aBuilder,
    * that opacity can be applied before blending as the blend color is
    * not affected by foreground opacity (only background alpha).
    */
-
-  if (useBackdropFilter) {
-    DisplayListClipState::AutoSaveRestore backdropClipState(aBuilder);
-    backdropClipState.Clear();
-    nscoord radii[8];
-    if (GetBorderRadii(radii)) {
-      nsRect borderBox(aBuilder->ToReferenceFrame(this), GetSize());
-      backdropClipState.ClipContainingBlockDescendants(borderBox, radii);
-    }
-    resultList.AppendNewToTop(
-      new (aBuilder) nsDisplayBackdropFilter(aBuilder, this, &resultList,
-                                             containerItemScrollClip));
-  }
 
   if (useBlendMode && !resultList.IsEmpty()) {
     DisplayListClipState::AutoSaveRestore mixBlendClipState(aBuilder);
