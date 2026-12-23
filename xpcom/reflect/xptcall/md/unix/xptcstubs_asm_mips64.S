@@ -42,7 +42,6 @@ F19OFF=FRAMESZ-(10*SZREG)
 #define MAKE_STUB(x, name)                              \
     .globl   name;                                      \
     .type    name,@function;                            \
-    .aent    name,0;                                    \
 name:;                                                  \
     PTR_SUBU sp,FRAMESZ;                                \
     SETUP_GP64(GPOFF, name);                            \

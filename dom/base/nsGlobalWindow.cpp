@@ -7150,6 +7150,42 @@ nsGlobalWindow::Dump(const nsAString& aStr)
   }
 }
 
+// https://html.spec.whatwg.org/multipage/webappapis.html#dom-reporterror
+//
+// "Report the exception" for this global: emit it to the console. This is the
+// minimum the spec requires; the `error` event dispatch is left out on purpose
+// because UXP's onerror plumbing is driven by the JS engine's own reporter and
+// re-entering it from here risks a second report for the same exception.
+void
+nsGlobalWindow::ReportError(JSContext* aCx, JS::Handle<JS::Value> aError)
+{
+  if (MOZ_UNLIKELY(!aCx)) {
+    return;
+  }
+
+  nsAutoString message;
+  JS::Rooted<JS::Value> value(aCx, aError);
+  JS::Rooted<JSString*> str(aCx, JS::ToString(aCx, value));
+  if (!str) {
+    // ToString can only fail on OOM or a throwing toString; drop the exception
+    // so we don't leak it into the caller, and report something generic.
+    JS_ClearPendingException(aCx);
+    message.AssignLiteral("Error: <unstringifiable value>");
+  } else {
+    nsAutoJSString autoStr;
+    if (!autoStr.init(aCx, str)) {
+      JS_ClearPendingException(aCx);
+      message.AssignLiteral("Error: <unstringifiable value>");
+    } else {
+      message = autoStr;
+    }
+  }
+
+  nsContentUtils::ReportToConsoleNonLocalized(
+      message, nsIScriptError::errorFlag, NS_LITERAL_CSTRING("JavaScript"),
+      GetDocument());
+}
+
 void
 nsGlobalWindow::EnsureReflowFlushAndPaint()
 {

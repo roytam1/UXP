@@ -3604,7 +3604,15 @@ GetModuleEnvironmentNames(JSContext* cx, unsigned argc, Value* vp)
     if (!JS_Enumerate(cx, env, &ids))
         return false;
 
-    uint32_t length = ids.length();
+    // The "*namespace*" binding is an implementation detail which every module
+    // has, so leave it out.
+    jsid namespaceId = NameToId(cx->names().starNamespaceStar);
+    uint32_t length = 0;
+    for (size_t i = 0; i < ids.length(); i++) {
+        if (ids[i] != namespaceId)
+            ids[length++].set(ids[i]);
+    }
+
     RootedArrayObject array(cx, NewDenseFullyAllocatedArray(cx, length));
     if (!array)
         return false;

@@ -7,10 +7,14 @@
 [Constructor(DOMString type, optional InputEventInit eventInitDict)]
 interface InputEvent : UIEvent
 {
+  readonly attribute DOMString?    inputType;
+  readonly attribute DOMString?    data;
   readonly attribute boolean       isComposing;
 };
 
 dictionary InputEventInit : UIEventInit
 {
+  DOMString? inputType = null;
+  DOMString? data = null;
   boolean isComposing = false;
 };

@@ -4,6 +4,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include "CompositorOGL.h"
+#include "FilterSupport.h"
 #include <stddef.h>                     // for size_t
 #include <stdint.h>                     // for uint32_t, uint8_t
 #include <stdlib.h>                     // for free, malloc
@@ -93,6 +94,13 @@ CompositorOGL::CompositorOGL(CompositorBridgeParent* aParent,
   , mDestroyed(false)
   , mViewportSize(0, 0)
   , mCurrentProgram(nullptr)
+  , mBackdropBlurProgram(0)
+  , mBackdropColorMatrixProgram(0)
+  , mBackdropQuadVBO(0)
+  , mBackdropFBO(0)
+  , mBackdropTexA(0)
+  , mBackdropTexB(0)
+  , mBackdropTexSize(0, 0)
 {
   MOZ_COUNT_CTOR(CompositorOGL);
 }
@@ -178,6 +186,13 @@ CompositorOGL::CleanupResources()
     // Leak resources!
     mQuadVBO = 0;
     mTriangleVBO = 0;
+    mBackdropBlurProgram = 0;
+    mBackdropColorMatrixProgram = 0;
+    mBackdropQuadVBO = 0;
+    mBackdropFBO = 0;
+    mBackdropTexA = 0;
+    mBackdropTexB = 0;
+    mBackdropTexSize = IntSize(0, 0);
     mGLContext = nullptr;
     mPrograms.clear();
     return;
@@ -201,6 +216,38 @@ CompositorOGL::CleanupResources()
     ctx->fDeleteBuffers(1, &mTriangleVBO);
     mTriangleVBO = 0;
   }
+
+  if (mBackdropBlurProgram) {
+    ctx->fDeleteProgram(mBackdropBlurProgram);
+    mBackdropBlurProgram = 0;
+  }
+
+  if (mBackdropColorMatrixProgram) {
+    ctx->fDeleteProgram(mBackdropColorMatrixProgram);
+    mBackdropColorMatrixProgram = 0;
+  }
+
+  if (mBackdropQuadVBO) {
+    ctx->fDeleteBuffers(1, &mBackdropQuadVBO);
+    mBackdropQuadVBO = 0;
+  }
+
+  if (mBackdropFBO) {
+    ctx->fDeleteFramebuffers(1, &mBackdropFBO);
+    mBackdropFBO = 0;
+  }
+
+  if (mBackdropTexA) {
+    ctx->fDeleteTextures(1, &mBackdropTexA);
+    mBackdropTexA = 0;
+  }
+
+  if (mBackdropTexB) {
+    ctx->fDeleteTextures(1, &mBackdropTexB);
+    mBackdropTexB = 0;
+  }
+
+  mBackdropTexSize = IntSize(0, 0);
 
   mGLContext->MakeCurrent();
 
@@ -531,6 +578,9 @@ CompositorOGL::CreateRenderTarget(const IntRect &aRect, SurfaceInitMode aInit)
   }
 
   GLuint tex = 0;
+  GLint prevViewport[4];
+  mGLContext->fGetIntegerv(LOCAL_GL_VIEWPORT, prevViewport);
+
   GLuint fbo = 0;
   IntRect rect = aRect;
   IntSize FBOSize;
@@ -557,6 +607,9 @@ CompositorOGL::CreateRenderTargetFromSource(const IntRect &aRect,
   }
 
   GLuint tex = 0;
+  GLint prevViewport[4];
+  mGLContext->fGetIntegerv(LOCAL_GL_VIEWPORT, prevViewport);
+
   GLuint fbo = 0;
   const CompositingRenderTargetOGL* sourceSurface
     = static_cast<const CompositingRenderTargetOGL*>(aSource);
@@ -1917,6 +1970,306 @@ PerFrameTexturePoolOGL::EndFrame()
   // Move all created textures into the unused pile
   mUnusedTextures.AppendElements(mCreatedTextures);
   mCreatedTextures.Clear();
+}
+
+bool
+CompositorOGL::EnsureBackdropFilterPrograms()
+{
+  if (mBackdropBlurProgram && mBackdropColorMatrixProgram && mBackdropQuadVBO) {
+    return true;
+  }
+
+  if (!mBackdropBlurProgram) {
+    mBackdropBlurProgram =
+      ShaderProgramOGL::CreateBackdropBlurProgram(mGLContext);
+  }
+  if (!mBackdropColorMatrixProgram) {
+    mBackdropColorMatrixProgram =
+      ShaderProgramOGL::CreateBackdropColorMatrixProgram(mGLContext);
+  }
+  if (!mBackdropQuadVBO) {
+    static const GLfloat kQuad[8] = {
+      -1.0f, -1.0f,
+       1.0f, -1.0f,
+      -1.0f,  1.0f,
+       1.0f,  1.0f
+    };
+    mGLContext->fGenBuffers(1, &mBackdropQuadVBO);
+    mGLContext->fBindBuffer(LOCAL_GL_ARRAY_BUFFER, mBackdropQuadVBO);
+    mGLContext->fBufferData(LOCAL_GL_ARRAY_BUFFER, sizeof(kQuad), kQuad,
+                            LOCAL_GL_STATIC_DRAW);
+    mGLContext->fBindBuffer(LOCAL_GL_ARRAY_BUFFER, 0);
+  }
+
+  return mBackdropBlurProgram && mBackdropColorMatrixProgram && mBackdropQuadVBO;
+}
+
+bool
+CompositorOGL::EnsureBackdropFilterTargets(const gfx::IntSize& aSize)
+{
+  if (aSize.width <= 0 || aSize.height <= 0) {
+    return false;
+  }
+
+  if (!mBackdropFBO) {
+    mGLContext->fGenFramebuffers(1, &mBackdropFBO);
+  }
+  if (!mBackdropFBO) {
+    return false;
+  }
+
+  bool needsAlloc = !mBackdropTexA || !mBackdropTexB ||
+                    aSize.width > mBackdropTexSize.width ||
+                    aSize.height > mBackdropTexSize.height;
+  if (!needsAlloc) {
+    return true;
+  }
+
+  gfx::IntSize newSize(std::max(mBackdropTexSize.width, aSize.width),
+                       std::max(mBackdropTexSize.height, aSize.height));
+
+  if (!mBackdropTexA) {
+    mGLContext->fGenTextures(1, &mBackdropTexA);
+  }
+  if (!mBackdropTexB) {
+    mGLContext->fGenTextures(1, &mBackdropTexB);
+  }
+  if (!mBackdropTexA || !mBackdropTexB) {
+    return false;
+  }
+
+  GLuint textures[2] = { mBackdropTexA, mBackdropTexB };
+  for (int i = 0; i < 2; ++i) {
+    mGLContext->fBindTexture(LOCAL_GL_TEXTURE_2D, textures[i]);
+    mGLContext->fTexParameteri(LOCAL_GL_TEXTURE_2D, LOCAL_GL_TEXTURE_MIN_FILTER,
+                               LOCAL_GL_LINEAR);
+    mGLContext->fTexParameteri(LOCAL_GL_TEXTURE_2D, LOCAL_GL_TEXTURE_MAG_FILTER,
+                               LOCAL_GL_LINEAR);
+    mGLContext->fTexParameteri(LOCAL_GL_TEXTURE_2D, LOCAL_GL_TEXTURE_WRAP_S,
+                               LOCAL_GL_CLAMP_TO_EDGE);
+    mGLContext->fTexParameteri(LOCAL_GL_TEXTURE_2D, LOCAL_GL_TEXTURE_WRAP_T,
+                               LOCAL_GL_CLAMP_TO_EDGE);
+    mGLContext->fTexImage2D(LOCAL_GL_TEXTURE_2D, 0, LOCAL_GL_RGBA,
+                            newSize.width, newSize.height, 0,
+                            LOCAL_GL_RGBA, LOCAL_GL_UNSIGNED_BYTE, nullptr);
+  }
+  mBackdropTexSize = newSize;
+  return true;
+}
+
+static bool
+BuildColorMatrixForBackdropOp(const BackdropFilterOp& aOp,
+                              float aMat[16], float aOffset[4])
+{
+  gfx::Matrix5x4 m;
+  if (!gfx::FilterSupport::ComputeColorMatrixForCSSFilter(
+        aOp.type(), aOp.param(), m)) {
+    return false;
+  }
+  // Matrix5x4 is row-vector (v * M); GLSL mat4 is column-major (M * v),
+  // which has the exact same memory layout for the 4x4 portion.
+  aMat[0]  = m._11; aMat[1]  = m._12; aMat[2]  = m._13; aMat[3]  = m._14;
+  aMat[4]  = m._21; aMat[5]  = m._22; aMat[6]  = m._23; aMat[7]  = m._24;
+  aMat[8]  = m._31; aMat[9]  = m._32; aMat[10] = m._33; aMat[11] = m._34;
+  aMat[12] = m._41; aMat[13] = m._42; aMat[14] = m._43; aMat[15] = m._44;
+  aOffset[0] = m._51; aOffset[1] = m._52; aOffset[2] = m._53; aOffset[3] = m._54;
+  return true;
+}
+
+void
+CompositorOGL::ApplyBackdropFilters(const gfx::Rect& aRect,
+                                    const gfx::IntRect& aClipRect,
+                                    const gfx::Matrix4x4& aTransform,
+                                    const nsTArray<BackdropFilterOp>& aFilters,
+                                    gfx::Float aOpacity,
+                                    Layer* aMaskLayer)
+{
+  if (!mCurrentRenderTarget || aFilters.IsEmpty()) {
+    return;
+  }
+
+  gfx::Matrix4x4 backdropTransform;
+  gfx::IntRect copyRect = ComputeBackdropCopyRect(aRect, aClipRect, aTransform,
+                                                  &backdropTransform);
+  if (copyRect.IsEmpty()) {
+    return;
+  }
+
+  mGLContext->MakeCurrent();
+  if (!EnsureBackdropFilterPrograms()) {
+    return;
+  }
+
+  gfx::IntSize rtSize = mCurrentRenderTarget->GetSize();
+  gfx::IntRect readRect = copyRect.Intersect(gfx::IntRect(0, 0, rtSize.width, rtSize.height));
+  if (readRect.IsEmpty()) {
+    return;
+  }
+
+  if (!EnsureBackdropFilterTargets(readRect.Size())) {
+    return;
+  }
+
+  mGLContext->fActiveTexture(LOCAL_GL_TEXTURE0);
+  mGLContext->fBindTexture(LOCAL_GL_TEXTURE_2D, mBackdropTexA);
+  mGLContext->fCopyTexSubImage2D(LOCAL_GL_TEXTURE_2D, 0, 0, 0,
+                                 readRect.x, FlipY(readRect.y + readRect.height),
+                                 readRect.width, readRect.height);
+
+  GLuint texA = mBackdropTexA;
+  GLuint texB = mBackdropTexB;
+  float texW = float(mBackdropTexSize.width);
+  float texH = float(mBackdropTexSize.height);
+  int32_t curW = readRect.width;
+  int32_t curH = readRect.height;
+
+  GLint prevViewport[4];
+  mGLContext->fGetIntegerv(LOCAL_GL_VIEWPORT, prevViewport);
+  bool wasScissorEnabled = mGLContext->fIsEnabled(LOCAL_GL_SCISSOR_TEST);
+
+  mGLContext->fBindFramebuffer(LOCAL_GL_FRAMEBUFFER, mBackdropFBO);
+  mGLContext->fDisable(LOCAL_GL_SCISSOR_TEST);
+  mGLContext->fDisable(LOCAL_GL_BLEND);
+  mGLContext->fViewport(0, 0, curW, curH);
+
+  mGLContext->fBindBuffer(LOCAL_GL_ARRAY_BUFFER, mBackdropQuadVBO);
+  mGLContext->fEnableVertexAttribArray(0);
+  mGLContext->fVertexAttribPointer(0, 2, LOCAL_GL_FLOAT, LOCAL_GL_FALSE, 0, 0);
+  mGLContext->fActiveTexture(LOCAL_GL_TEXTURE0);
+
+  auto drawPass = [&](GLuint aSrcTex, GLuint aDstTex) {
+    mGLContext->fFramebufferTexture2D(LOCAL_GL_FRAMEBUFFER,
+                                      LOCAL_GL_COLOR_ATTACHMENT0,
+                                      LOCAL_GL_TEXTURE_2D, aDstTex, 0);
+    mGLContext->fBindTexture(LOCAL_GL_TEXTURE_2D, aSrcTex);
+    mGLContext->fDrawArrays(LOCAL_GL_TRIANGLE_STRIP, 0, 4);
+  };
+
+  static const float kIdentityMat[16] = {
+    1, 0, 0, 0,
+    0, 1, 0, 0,
+    0, 0, 1, 0,
+    0, 0, 0, 1
+  };
+  static const float kZeroOffset[4] = { 0, 0, 0, 0 };
+
+  for (uint32_t i = 0; i < aFilters.Length(); ++i) {
+    const BackdropFilterOp& op = aFilters[i];
+    if (op.type() == NS_STYLE_FILTER_BLUR && op.param() > 0.0f) {
+      float sigma = op.param();
+
+      // Iteratively downsample by 2x for large blurs.
+      while (sigma > 4.0f && curW >= 4 && curH >= 4) {
+        int32_t nextW = std::max(1, curW / 2);
+        int32_t nextH = std::max(1, curH / 2);
+        mGLContext->fViewport(0, 0, nextW, nextH);
+        mGLContext->fUseProgram(mBackdropColorMatrixProgram);
+        mGLContext->fUniform1i(
+          mGLContext->fGetUniformLocation(mBackdropColorMatrixProgram, "uTexture"), 0);
+        mGLContext->fUniform2f(
+          mGLContext->fGetUniformLocation(mBackdropColorMatrixProgram, "uUvScale"),
+          float(curW) / texW, float(curH) / texH);
+        mGLContext->fUniformMatrix4fv(
+          mGLContext->fGetUniformLocation(mBackdropColorMatrixProgram, "uColorMatrix"),
+          1, LOCAL_GL_FALSE, kIdentityMat);
+        mGLContext->fUniform4fv(
+          mGLContext->fGetUniformLocation(mBackdropColorMatrixProgram, "uColorOffset"),
+          1, kZeroOffset);
+        drawPass(texA, texB);
+        std::swap(texA, texB);
+        curW = nextW;
+        curH = nextH;
+        sigma *= 0.5f;
+      }
+
+      int radius = std::min(48, static_cast<int>(std::ceil(sigma * 3.0f)));
+      mGLContext->fViewport(0, 0, curW, curH);
+      mGLContext->fUseProgram(mBackdropBlurProgram);
+      mGLContext->fUniform1i(
+        mGLContext->fGetUniformLocation(mBackdropBlurProgram, "uTexture"), 0);
+      mGLContext->fUniform2f(
+        mGLContext->fGetUniformLocation(mBackdropBlurProgram, "uUvScale"),
+        float(curW) / texW, float(curH) / texH);
+      mGLContext->fUniform2f(
+        mGLContext->fGetUniformLocation(mBackdropBlurProgram, "uUvMax"),
+        (float(curW) - 0.5f) / texW, (float(curH) - 0.5f) / texH);
+      mGLContext->fUniform1f(
+        mGLContext->fGetUniformLocation(mBackdropBlurProgram, "uSigma"), sigma);
+      mGLContext->fUniform1i(
+        mGLContext->fGetUniformLocation(mBackdropBlurProgram, "uRadius"), radius);
+
+      // Horizontal pass: texA -> texB
+      mGLContext->fUniform2f(
+        mGLContext->fGetUniformLocation(mBackdropBlurProgram, "uDirection"),
+        1.0f / texW, 0.0f);
+      drawPass(texA, texB);
+
+      // Vertical pass: texB -> texA
+      mGLContext->fUniform2f(
+        mGLContext->fGetUniformLocation(mBackdropBlurProgram, "uDirection"),
+        0.0f, 1.0f / texH);
+      drawPass(texB, texA);
+    } else {
+      float mat[16];
+      float off[4];
+      if (BuildColorMatrixForBackdropOp(op, mat, off)) {
+        mGLContext->fViewport(0, 0, curW, curH);
+        mGLContext->fUseProgram(mBackdropColorMatrixProgram);
+        mGLContext->fUniform1i(
+          mGLContext->fGetUniformLocation(mBackdropColorMatrixProgram, "uTexture"), 0);
+        mGLContext->fUniform2f(
+          mGLContext->fGetUniformLocation(mBackdropColorMatrixProgram, "uUvScale"),
+          float(curW) / texW, float(curH) / texH);
+        mGLContext->fUniformMatrix4fv(
+          mGLContext->fGetUniformLocation(mBackdropColorMatrixProgram, "uColorMatrix"),
+          1, LOCAL_GL_FALSE, mat);
+        mGLContext->fUniform4fv(
+          mGLContext->fGetUniformLocation(mBackdropColorMatrixProgram, "uColorOffset"),
+          1, off);
+        drawPass(texA, texB);
+        std::swap(texA, texB);
+      }
+    }
+  }
+
+  mGLContext->fDisableVertexAttribArray(0);
+  mGLContext->fBindBuffer(LOCAL_GL_ARRAY_BUFFER, mQuadVBO);
+  mCurrentProgram = nullptr;
+
+  mGLContext->fBindFramebuffer(LOCAL_GL_FRAMEBUFFER,
+                               mCurrentRenderTarget->GetFBO());
+  mGLContext->fViewport(prevViewport[0], prevViewport[1],
+                        prevViewport[2], prevViewport[3]);
+  if (wasScissorEnabled) {
+    mGLContext->fEnable(LOCAL_GL_SCISSOR_TEST);
+  }
+  mGLContext->fEnable(LOCAL_GL_BLEND);
+
+  RefPtr<TextureSource> texSource =
+    new GLTextureSource(this, texA, LOCAL_GL_TEXTURE_2D, mBackdropTexSize,
+                        gfx::SurfaceFormat::R8G8B8A8, true);
+  EffectChain effects;
+  RefPtr<TexturedEffect> texEffect = CreateTexturedEffect(
+    gfx::SurfaceFormat::R8G8B8A8, texSource, gfx::SamplingFilter::LINEAR, true);
+  float uScale = float(curW) / texW;
+  float vScale = float(curH) / texH;
+  texEffect->mTextureCoords = gfx::Rect(0.0f, vScale, uScale, -vScale);
+  effects.mPrimaryEffect = texEffect;
+  LayerManagerComposite::AutoAddMaskEffect autoMaskEffect(aMaskLayer, effects);
+  bool hasMask = (aMaskLayer != nullptr);
+  gfx::IntPoint rtOrigin = mCurrentRenderTarget->GetOrigin();
+  gfx::IntRect screenReadRect = readRect + rtOrigin;
+  gfx::IntRect clippedCopy = copyRect.Intersect(aClipRect);
+  if (aOpacity >= 1.0f && !hasMask) {
+    mGLContext->fBlendFuncSeparate(LOCAL_GL_ONE, LOCAL_GL_ZERO,
+                                   LOCAL_GL_ONE, LOCAL_GL_ZERO);
+  }
+  DrawQuad(gfx::Rect(screenReadRect), clippedCopy, effects, aOpacity,
+           gfx::Matrix4x4(), gfx::Rect(screenReadRect));
+  if (aOpacity >= 1.0f && !hasMask) {
+    mGLContext->fBlendFuncSeparate(LOCAL_GL_ONE, LOCAL_GL_ONE_MINUS_SRC_ALPHA,
+                                   LOCAL_GL_ONE, LOCAL_GL_ONE_MINUS_SRC_ALPHA);
+  }
 }
 
 } // namespace layers

@@ -5,6 +5,7 @@
 
 #include "PerformanceWorker.h"
 #include "WorkerPrivate.h"
+#include "WorkerScope.h"
 
 namespace mozilla {
 namespace dom {
@@ -15,6 +16,13 @@ PerformanceWorker::PerformanceWorker(WorkerPrivate* aWorkerPrivate)
   : mWorkerPrivate(aWorkerPrivate)
 {
   mWorkerPrivate->AssertIsOnWorkerThread();
+
+  // WorkerGlobalScope derives from DOMEventTargetHelper but uses the default
+  // base constructor, so mParentObject is never set and GetParentObject()
+  // returns null for every Performance created in a worker. Bind the worker
+  // global explicitly: Performance::Mark, Performance::Measure and the
+  // structured clone of mark details all dereference GetParentObject().
+  BindToOwner(static_cast<nsIGlobalObject*>(aWorkerPrivate->GlobalScope()));
 }
 
 PerformanceWorker::~PerformanceWorker()

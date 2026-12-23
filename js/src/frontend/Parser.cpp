@@ -22,6 +22,7 @@
 #include "mozilla/Sprintf.h"
 
 #include <new>
+#include <string.h>
 
 #include "jsapi.h"
 #include "jsatom.h"
@@ -65,6 +66,9 @@ using DeclaredNamePtr = ParseContext::Scope::DeclaredNamePtr;
 using AddDeclaredNamePtr = ParseContext::Scope::AddDeclaredNamePtr;
 using BindingIter = ParseContext::Scope::BindingIter;
 using UsedNamePtr = UsedNameTracker::UsedNameMap::Ptr;
+
+static JSAtom* PrivateNameDisplayAtom(ExclusiveContext* cx, JSAtom* key);
+static bool TokenKindCanStartPropertyName(TokenKind tt);
 
 template <class T, class U>
 static inline void
@@ -2297,6 +2301,15 @@ Parser<FullParseHandler>::moduleBody(ModuleSharedContext* modulesc)
         p->value()->setClosedOver();
     }
 
+    // Reserve an environment slot for the "*namespace*" pseudo-binding and mark
+    // it as closed over. It holds this module's namespace object if another
+    // module exports that with |export * as ns from "mod"|, which is not known
+    // until modules are linked.
+    HandlePropertyName namespaceName = context->names().starNamespaceStar;
+    if (!noteDeclaredName(namespaceName, DeclarationKind::Const, pos()))
+        return null();
+    modulepc.varScope().lookupDeclaredName(namespaceName)->value()->setClosedOver();
+
     ParseNode* node = stmtList;
     if (!FoldConstants(context, &node, this)) {
         return null();
@@ -2937,6 +2950,42 @@ Parser<ParseHandler>::matchOrInsertSemicolonAfterNonExpression()
     return matchOrInsertSemicolonHelper(TokenStream::Operand);
 }
 
+/*
+ * Like matchOrInsertSemicolonAfterExpression, but for the end of a class field.
+ * In a class body a field may also be terminated by the first token of the next
+ * member on the same line, which the statement rules do not cover:
+ *
+ *     class A { #x f(){} }
+ *                  ^
+ *                  |
+ *                  not a statement terminator, still a valid field end
+ */
+template <typename ParseHandler>
+bool
+Parser<ParseHandler>::matchOrInsertSemicolonAfterClassField()
+{
+    TokenKind tt = TOK_EOF;
+    if (!tokenStream.peekTokenSameLine(&tt, TokenStream::None))
+        return false;
+    if (tt != TOK_EOF && tt != TOK_EOL && tt != TOK_SEMI && tt != TOK_RC) {
+        if (TokenKindCanStartPropertyName(tt)) {
+            tokenStream.addModifierException(TokenStream::OperandIsNone);
+            return true;
+        }
+
+        /* Advance the scanner for proper error location reporting. */
+        tokenStream.consumeKnownToken(tt, TokenStream::None);
+        error(JSMSG_SEMI_BEFORE_STMNT);
+        return false;
+    }
+    bool matched;
+    if (!tokenStream.matchToken(&matched, TOK_SEMI, TokenStream::None))
+        return false;
+    if (!matched)
+        tokenStream.addModifierException(TokenStream::OperandIsNone);
+    return true;
+}
+
 template <typename ParseHandler>
 bool
 Parser<ParseHandler>::leaveInnerFunction(ParseContext* outerpc)
@@ -3560,6 +3609,11 @@ Parser<ParseHandler>::innerFunction(FunctionNodeType funNode, ParseContext* oute
     ParseContext funpc(this, funbox, newDirectives);
     if (!funpc.init())
         return false;
+
+    // Nestable linked funpc to this parser's stack; when the syntax parser is
+    // working on behalf of the full parser, the class body lives on the
+    // other stack.
+    funpc.setPrivateNameOuter(outerpc);
 
     if (!functionFormalParametersAndBody(inHandling, yieldHandling, funNode, kind))
         return false;
@@ -5623,13 +5677,44 @@ Parser<ParseHandler>::exportBatch(uint32_t begin)
     if (!kid)
         return null();
 
-    // Handle the form |export *| by adding a special export batch
-    // specifier to the list.
-    NullaryNodeType exportSpec = handler.newNullary(PNK_EXPORT_BATCH_SPEC, JSOP_NOP, pos());
-    if (!exportSpec)
+    TokenPos starPos = pos();
+
+    bool foundAs;
+    if (!tokenStream.matchToken(&foundAs, TOK_AS))
         return null();
 
-    handler.addList(kid, exportSpec);
+    if (foundAs) {
+        // Handle the form |export * as ns| by adding an export specifier whose
+        // binding name is "*", like the import specifier for |import * as ns|.
+        if (!mustMatchToken(TokenKindIsPossibleIdentifierName, JSMSG_NO_EXPORT_NAME)) {
+            return null();
+        }
+
+        NameNodeType bindingName = newName(context->names().star, starPos);
+        if (!bindingName)
+            return null();
+
+        NameNodeType exportName = newName(tokenStream.currentName());
+        if (!exportName)
+            return null();
+
+        if (!checkExportedNameForClause(exportName))
+            return null();
+
+        BinaryNodeType exportSpec = handler.newBinary(PNK_EXPORT_SPEC, bindingName, exportName);
+        if (!exportSpec)
+            return null();
+
+        handler.addList(kid, exportSpec);
+    } else {
+        // Handle the form |export *| by adding a special export batch
+        // specifier to the list.
+        NullaryNodeType exportSpec = handler.newNullary(PNK_EXPORT_BATCH_SPEC, JSOP_NOP, starPos);
+        if (!exportSpec)
+            return null();
+
+        handler.addList(kid, exportSpec);
+    }
 
     if (!mustMatchToken(TOK_FROM, JSMSG_FROM_AFTER_EXPORT_STAR)) {
         return null();
@@ -7525,6 +7610,17 @@ Parser<ParseHandler>::classMember(YieldHandling yieldHandling,
     if (!propName)
         return false;
 
+    // propAtom is the mangled key for private names; use the written name for
+    // function names and diagnostics.
+    RootedAtom funNameSource(context, propAtom);
+    if (propAtom && propAtom->length() > 0 && propAtom->latin1OrTwoByteChar(0) == '#') {
+        funNameSource = PrivateNameDisplayAtom(context, propAtom);
+        if (!funNameSource)
+            return false;
+        if (!notePrivateNameKind(propAtom->asPropertyName(), propType, propNameOffset))
+            return false;
+    }
+
     if (propType == PropertyType::Field) {
         if (isStatic) {
             if (propAtom == context->names().prototype) {
@@ -7551,7 +7647,7 @@ Parser<ParseHandler>::classMember(YieldHandling yieldHandling,
         if (!initializer)
             return false;
 
-        if (!matchOrInsertSemicolonAfterExpression()) {
+        if (!matchOrInsertSemicolonAfterClassField()) {
             return false;
         }
 
@@ -7598,7 +7694,7 @@ Parser<ParseHandler>::classMember(YieldHandling yieldHandling,
       case PropertyType::GetterNoExpressionClosure:
       case PropertyType::SetterNoExpressionClosure:
         if (!tokenStream.isCurrentTokenType(TOK_RB)) {
-            funName = prefixAccessorName(propType, propAtom);
+            funName = prefixAccessorName(propType, funNameSource);
             if (!funName)
                 return false;
         }
@@ -7609,7 +7705,7 @@ Parser<ParseHandler>::classMember(YieldHandling yieldHandling,
         break;
       default:
         if (!tokenStream.isCurrentTokenType(TOK_RB))
-            funName = propAtom;
+            funName = funNameSource;
     }
 
     // When |super()| is invoked, we search for the nearest scope containing
@@ -7747,6 +7843,9 @@ Parser<ParseHandler>::classDefinition(YieldHandling yieldHandling,
 {
     MOZ_ASSERT(tokenStream.isCurrentTokenType(TOK_CLASS));
 
+    if (!abortIfSyntaxParser())
+        return null();
+
     uint32_t classStartOffset = pos().begin;
     bool savedStrictness = setLocalStrictMode(true);
 
@@ -7822,6 +7921,18 @@ Parser<ParseHandler>::classDefinition(YieldHandling yieldHandling,
                 return null();
             if (done)
                 break;
+        }
+
+        // Private names used before their declaration are provisionally
+        // recorded; anything still pending here was never declared.
+        for (const PrivateName& pn : classStmt.privateNames) {
+            if (pn.declared)
+                continue;
+            JSAutoByteString bytes;
+            if (!AtomToPrintableString(context, pn.atom, &bytes))
+                return null();
+            errorAt(pn.pos, JSMSG_UNDECLARED_PRIVATE_NAME, bytes.ptr());
+            return null();
         }
 
         if (classFields.instanceFieldKeys > 0) {
@@ -8966,7 +9077,7 @@ Parser<ParseHandler>::orExpr1(InHandling inHandling, YieldHandling yieldHandling
         // `#x in obj` expression:
         if (handler.isPrivateName(pn)) {
             if (tok != TOK_IN) {
-                error(JSMSG_ILLEGAL_PRIVATE_NAME);
+                error(JSMSG_PRIVATE_NAME_NOT_IN);
                 return null();
             }
         }
@@ -10272,6 +10383,23 @@ Parser<ParseHandler>::memberPropertyAccess(
         error(JSMSG_BAD_SUPERPROP, "property");
         return null();
     }
+    if (tokenStream.currentToken().type == TOK_PRIVATE_NAME) {
+        PrivateName pn = lookupPrivateName(field);
+        if (pn.isNull()) {
+            // A syntax parse cannot reach the class body from a method body's
+            // pc chain and lookupPrivateName() has already aborted. Reporting
+            // here sets hadError() on the syntax parser's token stream, which
+            // makes the caller treat the abort as a hard failure instead of
+            // re-parsing the body eagerly, where the class is reachable.
+            if (!abortedSyntaxParse) {
+                JSAutoByteString bytes;
+                const char* written = AtomToPrintableString(context, field, &bytes);
+                error(JSMSG_UNDECLARED_PRIVATE_NAME, written ? written : "#?");
+            }
+            return null();
+        }
+        field = pn.key;
+    }
     NameNodeType name = handler.newPropertyName(field, pos());
     if (!name)
         return null();    
@@ -10881,10 +11009,238 @@ Parser<ParseHandler>::propertyName(YieldHandling yieldHandling,
             return null();
         }
 
-        propAtom.set(tokenStream.currentName());
+        if (ltok == TOK_PRIVATE_NAME) {
+            if (propertyNameContext != PropertyNameInClass) {
+                error(JSMSG_ILLEGAL_PRIVATE_NAME);
+                return null();
+            }
+            PrivateName pn = declarePrivateName(tokenStream.currentName());
+            if (pn.isNull())
+                return null();
+            propAtom.set(pn.key);
+        } else {
+            propAtom.set(tokenStream.currentName());
+        }
         return handler.newObjectLiteralPropertyName(propAtom, pos());
       }
     }
+}
+
+// "#<name>@<offset>" -> "#<name>", for function names and diagnostics.
+static JSAtom*
+PrivateNameDisplayAtom(ExclusiveContext* cx, JSAtom* key)
+{
+    size_t end = key->length();
+    while (end > 1) {
+        char16_t c = key->latin1OrTwoByteChar(end - 1);
+        if (c < '0' || c > '9')
+            break;
+        end--;
+    }
+    if (end == key->length() || end < 2 || key->latin1OrTwoByteChar(end - 1) != '@')
+        return key;
+    end--;  // drop the '@'
+
+    char stackBuf[128];
+    char* buf = stackBuf;
+    if (end > sizeof(stackBuf)) {
+        buf = cx->pod_malloc<char>(end);
+        if (!buf)
+            return nullptr;
+    }
+    for (size_t i = 0; i < end; i++)
+        buf[i] = char(key->latin1OrTwoByteChar(i));
+    JSAtom* atom = Atomize(cx, buf, end);
+    if (buf != stackBuf)
+        js_free(buf);
+    return atom;
+}
+
+template <typename ParseHandler>
+ParseContext::ClassStatement*
+Parser<ParseHandler>::findEnclosingClassStatement(ParseContext* pc)
+{
+  for (ParseContext* c = pc; c; c = c->privateNameOuter()) {
+    if (ParseContext::ClassStatement* stmt =
+            c->findInnermostStatement<ParseContext::ClassStatement>())
+    {
+      return stmt;
+    }
+  }
+  return nullptr;
+}
+
+template <typename ParseHandler>
+PrivateName
+Parser<ParseHandler>::declarePrivateName(JSAtom* atom)
+{
+    ParseContext::ClassStatement* stmt = findEnclosingClassStatement(pc);
+    if (!stmt) {
+        error(JSMSG_PRIVATE_NAME_OUTSIDE_CLASS);
+        return PrivateName();
+    }
+
+    // Methods and field initializers are lazily parsed, and a lazy reparse has
+    // no ParseContext at all, so private names would be unresolvable there.
+    // Keep class bodies and their members in a single parse. This must happen
+    // before the reuse loop too: a forward reference lets the syntax parse
+    // succeed before we get here, and the resulting LazyScript would later be
+    // re-parsed with no ParseContext chain.
+    if (!abortIfSyntaxParser())
+        return PrivateName();
+
+    // Already provisionally declared by an earlier use, or by the other half
+    // of a getter/setter pair. Reuse the entry.
+    for (PrivateName& pn : stmt->privateNames) {
+        if (pn.atom == atom) {
+            pn.declared = true;
+            return pn;
+        }
+    }
+
+    PrivateName pn;
+    pn.atom = atom;
+    if (!newPrivateNameKey(atom, pos().begin, &pn.key))
+        return PrivateName();
+    pn.pos = pos().begin;
+    pn.declared = true;
+    if (!stmt->privateNames.append(pn)) {
+        return PrivateName();
+    }
+
+    return pn;
+}
+
+template <typename ParseHandler>
+bool
+Parser<ParseHandler>::newPrivateNameKey(JSAtom* atom, uint32_t offset, PropertyName** out)
+{
+    JSAutoByteString bytes;
+    if (!AtomToPrintableString(context, atom, &bytes))
+        return false;
+
+    char buf[128];
+    int n = SprintfLiteral(buf, "%s@%u", bytes.ptr(), offset);
+    if (n < 0 || size_t(n) >= sizeof(buf)) {
+        ReportOutOfMemory(context);
+        return false;
+    }
+
+    JSAtom* key = Atomize(context, buf, size_t(n));
+    if (!key)
+        return false;
+
+    *out = key->asPropertyName();
+    return true;
+}
+
+template <typename ParseHandler>
+bool
+Parser<ParseHandler>::notePrivateNameKind(PropertyName* key, PropertyType propType,
+                                          uint32_t offset)
+{
+    ParseContext::ClassStatement* stmt = findEnclosingClassStatement(pc);
+    if (!stmt)
+        return true;    // declarePrivateName already reported the problem.
+
+    for (PrivateName& pn : stmt->privateNames) {
+        if (pn.key != key)
+            continue;
+
+        uint8_t bit;
+        bool dup;
+        switch (propType) {
+          case PropertyType::Getter:
+          case PropertyType::GetterNoExpressionClosure:
+            bit = uint8_t(PrivateNameKind::Getter);
+            dup = (pn.kinds & bit) ||
+                  (pn.kinds & (uint8_t(PrivateNameKind::Field) |
+                               uint8_t(PrivateNameKind::Method)));
+            break;
+          case PropertyType::Setter:
+          case PropertyType::SetterNoExpressionClosure:
+            bit = uint8_t(PrivateNameKind::Setter);
+            dup = (pn.kinds & bit) ||
+                  (pn.kinds & (uint8_t(PrivateNameKind::Field) |
+                               uint8_t(PrivateNameKind::Method)));
+            break;
+          case PropertyType::Field:
+            bit = uint8_t(PrivateNameKind::Field);
+            dup = pn.kinds != 0;
+            break;
+          default:
+            bit = uint8_t(PrivateNameKind::Method);
+            dup = pn.kinds != 0;
+            break;
+        }
+
+        if (dup) {
+            JSAutoByteString bytes;
+            if (!AtomToPrintableString(context, pn.atom, &bytes))
+                return false;
+            errorAt(offset, JSMSG_DUPLICATE_PRIVATE_NAME, bytes.ptr());
+            return false;
+        }
+
+        pn.kinds |= bit;
+        return true;
+    }
+
+    return true;
+}
+
+template <typename ParseHandler>
+PrivateName
+Parser<ParseHandler>::lookupPrivateName(JSAtom* atom)
+{
+    // Resolve outward through every enclosing class body before giving up: a
+    // class that does not declare the name may still legally use one from an
+    // enclosing class.
+    //
+    // The innermost body wins even when the name is only provisionally declared
+    // there and the declaration comes later: a declaration in this class body
+    // shadows one from an enclosing class. Returning an outer match would bind
+    // the reference to the wrong property key. The first class reached by this
+    // walk is the innermost one, so searching as we go gets the order right in
+    // a single pass.
+    ParseContext::ClassStatement* innermost = nullptr;
+    for (ParseContext* c = pc; c; c = c->privateNameOuter()) {
+        for (ParseContext::Statement* stmt = c->innermostStatement();
+             stmt; stmt = stmt->enclosing())
+        {
+            if (stmt->kind() != StatementKind::Class)
+                continue;
+            ParseContext::ClassStatement& cs = stmt->as<ParseContext::ClassStatement>();
+            if (!innermost)
+                innermost = &cs;
+            for (const PrivateName& pn : cs.privateNames) {
+                if (pn.atom == atom)
+                    return pn;
+            }
+        }
+    }
+
+    if (!innermost) {
+        // Lazily parsed bodies have no ParseContext chain. Abort so the
+        // enclosing unit is parsed in full rather than leaving behind a
+        // LazyScript that cannot resolve this name later.
+        abortIfSyntaxParser();
+        return PrivateName();
+    }
+
+    // Forward reference within this class body. Record it provisionally;
+    // classDefinition() verifies every still-undeclared entry once the body
+    // is complete.
+    PrivateName pn;
+    pn.atom = atom;
+    pn.pos = pos().begin;
+    pn.declared = false;
+    pn.kinds = 0;
+    if (!newPrivateNameKey(atom, pn.pos, &pn.key))
+        return PrivateName();
+    if (!innermost->privateNames.append(pn))
+        return PrivateName();
+    return pn;
 }
 
 // True if `kind` can be the first token of a PropertyName.
@@ -10892,7 +11248,7 @@ static bool
 TokenKindCanStartPropertyName(TokenKind tt)
 {
   return TokenKindIsPossibleIdentifierName(tt) || tt == TOK_STRING ||
-         tt == TOK_NUMBER || tt == TOK_LB ||
+         tt == TOK_NUMBER || tt == TOK_LB || tt == TOK_PRIVATE_NAME ||
          tt == TOK_MUL;
 }
 
@@ -11543,6 +11899,21 @@ Parser<ParseHandler>::primaryExpr(YieldHandling yieldHandling, TripledotHandling
         Rooted<PropertyName*> name(context, identifierReference(yieldHandling));
         if (!name)
             return null();
+
+        if (tt == TOK_PRIVATE_NAME) {
+            PrivateName pn = lookupPrivateName(name);
+            if (pn.isNull()) {
+                // See memberPropertyAccess(): stay silent while aborting so
+                // the enclosing unit re-parses this body in full.
+                if (!abortedSyntaxParse) {
+                    JSAutoByteString bytes;
+                    const char* written = AtomToPrintableString(context, name, &bytes);
+                    error(JSMSG_UNDECLARED_PRIVATE_NAME, written ? written : "#?");
+                }
+                return null();
+            }
+            return newName(pn.key, pos());
+        }
 
         return identifierReference(name);
       }

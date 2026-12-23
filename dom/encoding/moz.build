@@ -7,14 +7,18 @@ EXPORTS.mozilla.dom += [
     'EncodingUtils.h',
     'FallbackEncoding.h',
     'TextDecoder.h',
+    'TextDecoderStream.h',
     'TextEncoder.h',
+    'TextEncoderStream.h',
 ]
 
 UNIFIED_SOURCES += [
     'EncodingUtils.cpp',
     'FallbackEncoding.cpp',
     'TextDecoder.cpp',
+    'TextDecoderStream.cpp',
     'TextEncoder.cpp',
+    'TextEncoderStream.cpp',
 ]
 
 FINAL_LIBRARY = 'xul'

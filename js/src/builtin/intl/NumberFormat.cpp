@@ -114,6 +114,7 @@ NumberFormat(JSContext* cx, const CallArgs& args, bool construct)
 
     numberFormat->setReservedSlot(NumberFormatObject::INTERNALS_SLOT, NullValue());
     numberFormat->setReservedSlot(NumberFormatObject::UNUMBER_FORMAT_SLOT, PrivateValue(nullptr));
+    numberFormat->setReservedSlot(NumberFormatObject::UNIT_LABEL_SLOT, UndefinedValue());
 
     RootedValue thisValue(cx, construct ? ObjectValue(*numberFormat) : args.thisv());
     RootedValue locales(cx, args.get(0));
@@ -334,6 +335,14 @@ NewUNumberFormat(JSContext* cx, Handle<NumberFormatObject*> numberFormat)
         }
     } else if (StringsAreEqual(style, "percent")) {
         uStyle = UNUM_PERCENT;
+    } else if (StringsAreEqual(style, "unit")) {
+        // ICU's unum has no unit style, so format as a plain decimal and let
+        // the label, resolved in self-hosted code, be appended afterwards.
+        uStyle = UNUM_DECIMAL;
+
+        if (!GetProperty(cx, internals, internals, cx->names().unitLabel, &value))
+            return nullptr;
+        numberFormat->setReservedSlot(NumberFormatObject::UNIT_LABEL_SLOT, value);
     } else {
         MOZ_ASSERT(StringsAreEqual(style, "decimal"));
         uStyle = UNUM_DECIMAL;
@@ -868,6 +877,56 @@ FormatNumericToParts(JSContext* cx, UNumberFormat* nf, HandleValue x, MutableHan
     return true;
 }
 
+static bool
+AppendUnitLabel(JSContext* cx, Handle<NumberFormatObject*> numberFormat, bool toParts,
+                MutableHandleValue result)
+{
+    Value labelValue = numberFormat->getReservedSlot(NumberFormatObject::UNIT_LABEL_SLOT);
+    if (!labelValue.isString())
+        return true;
+
+    RootedString label(cx, labelValue.toString());
+    RootedValue v(cx);
+
+    if (toParts) {
+        MOZ_ASSERT(result.isObject());
+        RootedArrayObject parts(cx, &result.toObject().as<ArrayObject>());
+
+        RootedObject lit(cx, NewBuiltinClassInstance<PlainObject>(cx));
+        if (!lit)
+            return false;
+        v.setString(cx->names().literal);
+        if (!DefineProperty(cx, lit, cx->names().type, v))
+            return false;
+        v.setString(cx->names().space);
+        if (!DefineProperty(cx, lit, cx->names().value, v))
+            return false;
+        v.setObject(*lit);
+        if (!DefineElement(cx, parts, parts->length(), v))
+            return false;
+
+        RootedObject unitPart(cx, NewBuiltinClassInstance<PlainObject>(cx));
+        if (!unitPart)
+            return false;
+        v.setString(cx->names().unit);
+        if (!DefineProperty(cx, unitPart, cx->names().type, v))
+            return false;
+        v.setString(label);
+        if (!DefineProperty(cx, unitPart, cx->names().value, v))
+            return false;
+        v.setObject(*unitPart);
+        return DefineElement(cx, parts, parts->length(), v);
+    }
+
+    RootedString num(cx, result.toString());
+    RootedString joined(cx, ConcatStrings<CanGC>(cx, num, label));
+    if (!joined)
+        return false;
+
+    result.setString(joined);
+    return true;
+}
+
 bool
 js::intl_FormatNumber(JSContext* cx, unsigned argc, Value* vp)
 {
@@ -891,8 +950,12 @@ js::intl_FormatNumber(JSContext* cx, unsigned argc, Value* vp)
     }
 
     // Use the UNumberFormat to actually format the number.
-    if (args[2].toBoolean()) {
-        return FormatNumericToParts(cx, nf, args.get(1), args.rval());
-    }
-    return FormatNumeric(cx, nf, args.get(1), args.rval());
+    bool toParts = args[2].toBoolean();
+    bool ok = toParts
+              ? FormatNumericToParts(cx, nf, args.get(1), args.rval())
+              : FormatNumeric(cx, nf, args.get(1), args.rval());
+    if (!ok)
+        return false;
+
+    return AppendUnitLabel(cx, numberFormat, toParts, args.rval());
 }

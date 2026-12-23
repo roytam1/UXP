@@ -368,6 +368,11 @@ MSG_DEF(JSMSG_BAD_OPTIONAL_TEMPLATE,   0, JSEXN_SYNTAXERR, "tagged template cann
 MSG_DEF(JSMSG_ESCAPED_KEYWORD,         0, JSEXN_SYNTAXERR, "keywords must be written literally, without embedded escapes")
 MSG_DEF(JSMSG_FIELDS_NOT_SUPPORTED,    0, JSEXN_SYNTAXERR, "fields are not currently supported")
 MSG_DEF(JSMSG_ILLEGAL_PRIVATE_NAME,    0, JSEXN_SYNTAXERR, "private names aren't valid in this context")
+MSG_DEF(JSMSG_UNDECLARED_PRIVATE_NAME, 1, JSEXN_SYNTAXERR, "private name {0} must be declared in an enclosing class")
+MSG_DEF(JSMSG_DUPLICATE_PRIVATE_NAME,  1, JSEXN_SYNTAXERR, "private name {0} is already declared")
+MSG_DEF(JSMSG_PRIVATE_NAME_OUTSIDE_CLASS, 0, JSEXN_SYNTAXERR, "private name declaration outside of a class body")
+MSG_DEF(JSMSG_PRIVATE_NAME_NOT_IN,     0, JSEXN_SYNTAXERR, "private name must be followed by 'in'")
+
 
 // asm.js
 MSG_DEF(JSMSG_USE_ASM_TYPE_FAIL,       1, JSEXN_TYPEERR, "asm.js type error: {0}")
@@ -401,6 +406,7 @@ MSG_DEF(JSMSG_WASM_BAD_TABLE_VALUE,    0, JSEXN_TYPEERR,     "can only assign We
 MSG_DEF(JSMSG_WASM_BAD_I64,            0, JSEXN_TYPEERR,     "cannot pass i64 to or from JS")
 MSG_DEF(JSMSG_WASM_NO_TRANSFER,        0, JSEXN_TYPEERR,     "cannot transfer WebAssembly/asm.js ArrayBuffer")
 MSG_DEF(JSMSG_WASM_TEXT_FAIL,          1, JSEXN_SYNTAXERR,   "wasm text error: {0}")
+MSG_DEF(JSMSG_WASM_NO_MAX_IF_SHARED,   0, JSEXN_TYPEERR,     "WebAssembly.Memory can only be shared if maximum is specified")
 
 // Proxy
 MSG_DEF(JSMSG_BAD_TRAP_RETURN_VALUE,   2, JSEXN_TYPEERR,"trap {1} for {0} returned a primitive value")
@@ -507,6 +513,7 @@ MSG_DEF(JSMSG_INVALID_TIME_ZONE,       1, JSEXN_RANGEERR, "invalid time zone in 
 MSG_DEF(JSMSG_INVALID_DATETIME_OPTION, 2, JSEXN_TYPEERR, "can't set option {0} when {1} is used")
 MSG_DEF(JSMSG_INVALID_DATETIME_STYLE,  2, JSEXN_TYPEERR, "can't set option {0} in Date.{1}()")
 MSG_DEF(JSMSG_UNDEFINED_CURRENCY,      0, JSEXN_TYPEERR, "undefined currency in NumberFormat() with currency style")
+MSG_DEF(JSMSG_UNDEFINED_UNIT,          0, JSEXN_TYPEERR, "unit is undefined")
 
 // RegExp
 MSG_DEF(JSMSG_BACK_REF_OUT_OF_RANGE,   0, JSEXN_SYNTAXERR, "back reference out of range in regular expression")
@@ -661,6 +668,27 @@ MSG_DEF(JSMSG_READABLEBYTESTREAMCONTROLLER_CLOSE_PENDING_PULL, 0, JSEXN_TYPEERR,
 MSG_DEF(JSMSG_READABLESTREAMBYOBREQUEST_NO_CONTROLLER,   1, JSEXN_TYPEERR, "ReadableStreamBYOBRequest method '{0}' called on a request with no controller.")
 MSG_DEF(JSMSG_READABLESTREAMBYOBREQUEST_RESPOND_CLOSED,  0, JSEXN_TYPEERR, "ReadableStreamBYOBRequest method 'respond' called with non-zero number of bytes with a closed controller.")
 MSG_DEF(JSMSG_READABLESTREAM_METHOD_NOT_IMPLEMENTED,     1, JSEXN_TYPEERR, "ReadableStream method {0} not yet implemented")
+
+// WritableStream
+MSG_DEF(JSMSG_WRITABLESTREAM_LOCKED,                     0, JSEXN_TYPEERR, "A Writer may only be created for an unlocked WritableStream.")
+MSG_DEF(JSMSG_WRITABLESTREAM_NOT_WRITABLE,               1, JSEXN_TYPEERR, "'{0}' may only be called on a writable stream.")
+MSG_DEF(JSMSG_WRITABLESTREAM_NOT_OWNED,                  1, JSEXN_TYPEERR, "The WritableStream writer method '{0}' may only be called on a writer owned by a stream.")
+MSG_DEF(JSMSG_WRITABLESTREAM_CLOSING_OR_CLOSED,          1, JSEXN_TYPEERR, "WritableStream method '{0}' called on a closing or closed stream.")
+MSG_DEF(JSMSG_WRITABLESTREAM_CLOSED_OR_ERRORED,          1, JSEXN_TYPEERR, "WritableStream method '{0}' called on a closed or errored stream.")
+MSG_DEF(JSMSG_WRITABLESTREAM_UNDERLYINGSINK_TYPE_WRONG,  0, JSEXN_RANGEERR, "'underlyingSink.type' must be undefined.")
+MSG_DEF(JSMSG_WRITABLESTREAM_CONTROLLER_SET,             0, JSEXN_TYPEERR, "The WritableStream already has a controller defined.")
+MSG_DEF(JSMSG_WRITABLESTREAM_RELEASED,                   0, JSEXN_TYPEERR, "The WritableStream writer was released.")
+MSG_DEF(JSMSG_WRITABLESTREAM_CLOSE_QUEUED,               0, JSEXN_TYPEERR, "The WritableStream is already closing.")
+
+// TransformStream
+MSG_DEF(JSMSG_TRANSFORMSTREAM_ALREADY_CLOSED,            0, JSEXN_TYPEERR, "'TransformStream' is already closed.")
+MSG_DEF(JSMSG_TRANSFORMSTREAM_NO_LONGER_USABLE,          0, JSEXN_TYPEERR, "'TransformStream' is no longer usable.")
+MSG_DEF(JSMSG_TRANSFORMSTREAM_BAD_READABLETYPE,          0, JSEXN_RANGEERR, "TransformStream: readableType is defined but not supported")
+MSG_DEF(JSMSG_TRANSFORMSTREAM_BAD_WRITABLETYPE,          0, JSEXN_RANGEERR, "TransformStream: writableType is defined but not supported")
+
+// CompressionStream
+MSG_DEF(JSMSG_COMPRESSIONSTREAM_BAD_FORMAT,              0, JSEXN_TYPEERR, "unsupported compression format")
+MSG_DEF(JSMSG_COMPRESSIONSTREAM_BAD_CHUNK,               0, JSEXN_TYPEERR, "chunk must be a non-shared ArrayBuffer or ArrayBufferView")
 
 // Other Stream-related
 MSG_DEF(JSMSG_STREAM_INVALID_HIGHWATERMARK,             0, JSEXN_RANGEERR, "'highWaterMark' must be a non-negative, non-NaN number.")

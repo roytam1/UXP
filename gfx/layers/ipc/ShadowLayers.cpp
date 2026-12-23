@@ -663,6 +663,10 @@ ShadowLayerForwarder::EndTransaction(InfallibleTArray<EditReply>* aReplies,
     common.isScrollbarContainer() = mutant->IsScrollbarContainer();
     common.mixBlendMode() = (int8_t)mutant->GetMixBlendMode();
     common.forceIsolatedGroup() = mutant->GetForceIsolatedGroup();
+    common.backdropFilters() = mutant->GetBackdropFilters();
+    common.hasBackdropFilterBounds() = !!mutant->GetBackdropFilterBounds();
+    common.backdropFilterBounds() = (common.hasBackdropFilterBounds() ?
+                                     LayerRect::FromUnknownRect(*mutant->GetBackdropFilterBounds()) : LayerRect());
     if (Layer* maskLayer = mutant->GetMaskLayer()) {
       common.maskLayerChild() = Shadow(maskLayer->AsShadowableLayer());
     } else {

@@ -4,6 +4,7 @@
 * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include "BasicCompositor.h"
+#include "mozilla/layers/LayerManagerComposite.h"
 #include "BasicLayersImpl.h"            // for FillRectWithMask
 #include "TextureHostBasic.h"
 #include "mozilla/layers/Effects.h"
@@ -952,6 +953,44 @@ BasicCompositor::TryToEndRemoteDrawing(bool aForceToEnd)
   mDrawTarget = nullptr;
   mRenderTarget = nullptr;
   mIsPendingEndRemoteDrawing = false;
+}
+
+void
+BasicCompositor::ApplyBackdropFilters(const gfx::Rect& aRect,
+                                      const gfx::IntRect& aClipRect,
+                                      const gfx::Matrix4x4& aTransform,
+                                      const nsTArray<BackdropFilterOp>& aFilters,
+                                      gfx::Float aOpacity,
+                                      Layer* aMaskLayer)
+{
+  if (!mRenderTarget || !mRenderTarget->mDrawTarget || aFilters.IsEmpty()) {
+    return;
+  }
+
+  gfx::Matrix4x4 backdropTransform;
+  gfx::IntRect copyRect = ComputeBackdropCopyRect(aRect, aClipRect, aTransform,
+                                                  &backdropTransform);
+  if (copyRect.IsEmpty()) {
+    return;
+  }
+
+  RefPtr<gfx::SourceSurface> snapshot = mRenderTarget->mDrawTarget->Snapshot();
+  if (!snapshot) {
+    return;
+  }
+
+  EffectChain maskEffects;
+  LayerManagerComposite::AutoAddMaskEffect autoMaskEffect(aMaskLayer, maskEffects);
+  RefPtr<gfx::SourceSurface> maskSurface;
+  gfx::Matrix maskTransform;
+  if (aMaskLayer) {
+    gfx::IntPoint offset = mRenderTarget->GetOrigin();
+    SetupMask(maskEffects, mRenderTarget->mDrawTarget, offset, maskSurface, maskTransform);
+  }
+
+  ApplyBackdropFiltersToDrawTarget(mRenderTarget->mDrawTarget, snapshot,
+                                   copyRect, aFilters, aOpacity,
+                                   maskSurface, maskTransform);
 }
 
 bool

@@ -736,6 +736,7 @@ nsDisplayListBuilder::nsDisplayListBuilder(nsIFrame* aReferenceFrame,
       mPerspectiveItemIndex(0),
       mSVGEffectsBuildingDepth(0),
       mContainsBlendMode(false),
+      mContainsBackdropFilter(false),
       mIsBuildingScrollbar(false),
       mCurrentScrollbarWillHaveLayer(false),
       mBuildCaret(aBuildCaret),
@@ -4895,6 +4896,172 @@ bool nsDisplayBlendMode::TryMerge(nsDisplayItem* aItem) {
     return false;
   if (item->ScrollClip() != ScrollClip())
     return false;
+  MergeFromTrackingMergedFrames(item);
+  return true;
+}
+
+nsDisplayBackdropFilter::nsDisplayBackdropFilter(
+    nsDisplayListBuilder* aBuilder,
+    nsIFrame* aFrame,
+    nsDisplayList* aList,
+    const DisplayItemScrollClip* aScrollClip)
+  : nsDisplayWrapList(aBuilder, aFrame, aList, aScrollClip)
+{
+  MOZ_COUNT_CTOR(nsDisplayBackdropFilter);
+}
+
+#ifdef NS_BUILD_REFCNT_LOGGING
+nsDisplayBackdropFilter::~nsDisplayBackdropFilter()
+{
+  MOZ_COUNT_DTOR(nsDisplayBackdropFilter);
+}
+#endif
+
+nsRegion
+nsDisplayBackdropFilter::GetOpaqueRegion(nsDisplayListBuilder* aBuilder,
+                                         bool* aSnap)
+{
+  *aSnap = false;
+  return nsRegion();
+}
+
+nsRect
+nsDisplayBackdropFilter::GetBounds(nsDisplayListBuilder* aBuilder,
+                                   bool* aSnap)
+{
+  *aSnap = false;
+  nsRect bounds = nsDisplayWrapList::GetBounds(aBuilder, aSnap);
+  bounds.UnionRect(bounds, nsRect(ToReferenceFrame(), mFrame->GetSize()));
+  return bounds;
+}
+
+LayerState
+nsDisplayBackdropFilter::GetLayerState(nsDisplayListBuilder* aBuilder,
+                                       LayerManager* aManager,
+                                       const ContainerLayerParameters& aParameters)
+{
+  return LAYER_ACTIVE;
+}
+
+already_AddRefed<Layer>
+nsDisplayBackdropFilter::BuildLayer(nsDisplayListBuilder* aBuilder,
+                                    LayerManager* aManager,
+                                    const ContainerLayerParameters& aContainerParameters)
+{
+  ContainerLayerParameters newContainerParameters = aContainerParameters;
+  newContainerParameters.mDisableSubpixelAntialiasingInDescendants = true;
+  newContainerParameters.mLayerContentsVisibleRect = nullptr;
+
+  RefPtr<Layer> container = aManager->GetLayerBuilder()->
+    BuildContainerLayerFor(aBuilder, aManager, mFrame, this, &mList,
+                           newContainerParameters, nullptr);
+  if (!container) {
+    return nullptr;
+  }
+
+  nsTArray<layers::BackdropFilterOp> ops;
+  const nsTArray<nsStyleFilter>& styleFilters =
+    mFrame->StyleEffects()->mBackdropFilters;
+  int32_t appUnitsPerDevPixel = mFrame->PresContext()->AppUnitsPerDevPixel();
+
+  for (uint32_t i = 0; i < styleFilters.Length(); ++i) {
+    const nsStyleFilter& f = styleFilters[i];
+    layers::BackdropFilterOp op;
+    op.type() = static_cast<uint8_t>(f.GetType());
+    op.param() = 0.0f;
+    op.offsetX() = 0.0f;
+    op.offsetY() = 0.0f;
+    op.color() = 0;
+
+    switch (f.GetType()) {
+      case NS_STYLE_FILTER_BLUR: {
+        const nsStyleCoord& coord = f.GetFilterParameter();
+        if (coord.GetUnit() == eStyleUnit_Coord) {
+          op.param() = NSAppUnitsToFloatPixels(coord.GetCoordValue(),
+                                               appUnitsPerDevPixel);
+        }
+        break;
+      }
+      case NS_STYLE_FILTER_BRIGHTNESS:
+      case NS_STYLE_FILTER_CONTRAST:
+      case NS_STYLE_FILTER_GRAYSCALE:
+      case NS_STYLE_FILTER_INVERT:
+      case NS_STYLE_FILTER_OPACITY:
+      case NS_STYLE_FILTER_SATURATE:
+      case NS_STYLE_FILTER_SEPIA: {
+        const nsStyleCoord& coord = f.GetFilterParameter();
+        if (coord.GetUnit() == eStyleUnit_Factor) {
+          op.param() = coord.GetFactorValue();
+        } else if (coord.GetUnit() == eStyleUnit_Percent) {
+          op.param() = coord.GetPercentValue();
+        }
+        break;
+      }
+      case NS_STYLE_FILTER_HUE_ROTATE: {
+        const nsStyleCoord& coord = f.GetFilterParameter();
+        nsStyleUnit u = coord.GetUnit();
+        if (u == eStyleUnit_Degree || u == eStyleUnit_Grad ||
+            u == eStyleUnit_Radian || u == eStyleUnit_Turn) {
+          op.param() = static_cast<float>(coord.GetAngleValueInRadians());
+        }
+        break;
+      }
+      case NS_STYLE_FILTER_DROP_SHADOW: {
+        nsCSSShadowArray* shadows = f.GetDropShadow();
+        if (shadows && shadows->Length() > 0) {
+          const nsCSSShadowItem* s = shadows->ShadowAt(0);
+          op.param() = NSAppUnitsToFloatPixels(s->mRadius, appUnitsPerDevPixel);
+          op.offsetX() = NSAppUnitsToFloatPixels(s->mXOffset, appUnitsPerDevPixel);
+          op.offsetY() = NSAppUnitsToFloatPixels(s->mYOffset, appUnitsPerDevPixel);
+          op.color() = s->mHasColor ? s->mColor : mFrame->StyleColor()->mColor;
+        }
+        break;
+      }
+      default:
+        break;
+    }
+    ops.AppendElement(op);
+  }
+
+  container->SetBackdropFilters(ops);
+  nsRect frameRect(ToReferenceFrame(), mFrame->GetSize());
+  gfx::Rect backdropBounds =
+    NSRectToRect(frameRect, appUnitsPerDevPixel);
+  backdropBounds.Scale(newContainerParameters.mXScale,
+                       newContainerParameters.mYScale);
+  backdropBounds.MoveBy(-newContainerParameters.mOffset.x,
+                        -newContainerParameters.mOffset.y);
+  container->SetBackdropFilterBounds(Some(backdropBounds));
+  container->SetOpacity(mFrame->StyleEffects()->mOpacity);
+  return container.forget();
+}
+
+bool
+nsDisplayBackdropFilter::ComputeVisibility(nsDisplayListBuilder* aBuilder,
+                                           nsRegion* aVisibleRegion)
+{
+  nsRect bounds = GetClippedBounds(aBuilder);
+  nsRegion visibleUnderChildren;
+  visibleUnderChildren.And(*aVisibleRegion, bounds);
+  return nsDisplayWrapList::ComputeVisibility(aBuilder, &visibleUnderChildren);
+}
+
+bool
+nsDisplayBackdropFilter::TryMerge(nsDisplayItem* aItem)
+{
+  if (aItem->GetType() != TYPE_BACKDROP_FILTER) {
+    return false;
+  }
+  nsDisplayBackdropFilter* item = static_cast<nsDisplayBackdropFilter*>(aItem);
+  if (item->Frame()->GetContent() != mFrame->GetContent()) {
+    return false;
+  }
+  if (item->GetClip() != GetClip()) {
+    return false;
+  }
+  if (item->ScrollClip() != ScrollClip()) {
+    return false;
+  }
   MergeFromTrackingMergedFrames(item);
   return true;
 }

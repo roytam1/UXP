@@ -36,6 +36,8 @@ public:
     return InputEventBinding::Wrap(aCx, this, aGivenProto);
   }
 
+  void GetInputType(nsAString& aInputType);
+  void GetData(nsAString& aData);
   bool IsComposing();
 
 protected:

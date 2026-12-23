@@ -226,6 +226,7 @@ class SharedIntlData
         DateTimeFormat,
         NumberFormat,
         PluralRules,
+        ListFormat,
         RelativeTimeFormat
     };
 

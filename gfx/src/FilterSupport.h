@@ -471,6 +471,15 @@ public:
   static nsIntRegion
   PostFilterExtentsForPrimitive(const FilterPrimitiveDescription& aDescription,
                                 const nsTArray<nsIntRegion>& aInputExtents);
+
+  /**
+   * Computes a 5x4 color matrix for a CSS filter function (NS_STYLE_FILTER_*).
+   * Returns false for non-color-matrix filter types (e.g. blur, drop-shadow).
+   */
+  static bool
+  ComputeColorMatrixForCSSFilter(uint8_t aFilterType,
+                                 float aParam,
+                                 Matrix5x4& aOutMatrix);
 };
 
 } // namespace gfx

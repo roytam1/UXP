@@ -103,6 +103,7 @@ class GlobalObject : public NativeObject
         ASYNC_GENERATOR,
         ASYNC_GENERATOR_FUNCTION,
         ASYNC_GENERATOR_PROTO,
+        READABLE_STREAM_ASYNC_ITERATOR_PROTO,
         MAP_ITERATOR_PROTO,
         SET_ITERATOR_PROTO,
         COLLATOR_PROTO,
@@ -112,6 +113,7 @@ class GlobalObject : public NativeObject
         DATE_TIME_FORMAT_PROTO,
         PLURAL_RULES_PROTO,
         RELATIVE_TIME_FORMAT_PROTO,
+        LIST_FORMAT_PROTO,
         LOCALE_PROTO,
         MODULE_PROTO,
         IMPORT_ENTRY_PROTO,
@@ -527,6 +529,11 @@ class GlobalObject : public NativeObject
         return getOrCreateObject(cx, global, RELATIVE_TIME_FORMAT_PROTO, initIntlObject);
     }
 
+    static JSObject*
+    getOrCreateListFormatPrototype(JSContext* cx, Handle<GlobalObject*> global) {
+        return getOrCreateObject(cx, global, LIST_FORMAT_PROTO, initIntlObject);
+    }
+
     static bool ensureModulePrototypesCreated(JSContext *cx, Handle<GlobalObject*> global);
 
     JSObject* maybeGetModulePrototype() {
@@ -679,6 +686,10 @@ class GlobalObject : public NativeObject
         return MaybeNativeObject(getOrCreateObject(cx, global, ASYNC_GENERATOR_PROTO,
                                                    initAsyncGenerators));
     }
+
+    static NativeObject*
+    getOrCreateReadableStreamAsyncIteratorPrototype(JSContext* cx,
+                                                    Handle<GlobalObject*> global);
 
     static JSObject*
     getOrCreateMapIteratorPrototype(JSContext* cx, Handle<GlobalObject*> global) {

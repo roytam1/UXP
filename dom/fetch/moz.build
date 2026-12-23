@@ -10,6 +10,7 @@ EXPORTS.mozilla.dom += [
     'FetchDriver.h',
     'FetchIPCTypes.h',
     'FetchObserver.h',
+    'FetchStream.h',
     'FetchStreamReader.h',
     'FetchUtil.h',
     'Headers.h',

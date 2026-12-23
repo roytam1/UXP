@@ -62,7 +62,7 @@ struct nsMediaFeature
 
     // Feature is only valid inside @container, not @media.
     // (Should only be used for the container size features.)
-    eContainerQueryOnly = 1 << 2
+    eContainerFeaturesOnly = 1 << 2
   };
   uint8_t mReqFlags;
 

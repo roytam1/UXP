@@ -1526,7 +1526,7 @@ GetCumulativeDistances(const nsTArray<ComputedKeyframeValues>& aValues,
   //    Otherwise, just add the longhand property into the set.
   size_t pacedPropertyCount = 0;
   nsCSSPropertyIDSet pacedPropertySet;
-  bool isShorthand = nsCSSProps::IsShorthand(aPacedProperty);
+  bool isShorthand = nsCSSProps::IsRealShorthand(aPacedProperty);
   if (isShorthand) {
     CSSPROPS_FOR_SHORTHAND_SUBPROPERTIES(p, aPacedProperty,
                                          CSSEnabledState::eForAllContent) {

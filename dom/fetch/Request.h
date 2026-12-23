@@ -23,15 +23,18 @@ namespace dom {
 class Headers;
 class InternalHeaders;
 class RequestOrUSVString;
+class FetchStreamReader;
 
-class Request final : public nsISupports
-                    , public FetchBody<Request>
+class Request final : public FetchBody<Request>
                     , public nsWrapperCache
 {
   NS_DECL_CYCLE_COLLECTING_ISUPPORTS
   NS_DECL_CYCLE_COLLECTION_SCRIPT_HOLDER_CLASS(Request)
 
 public:
+  // ConsumeBody applies the abort rejection only to Response bodies.
+  static constexpr bool kIsResponseBody = false;
+
   Request(nsIGlobalObject* aOwner, InternalRequest* aRequest, AbortSignal* aSignal);
 
   static bool
@@ -169,6 +172,7 @@ private:
   // Lazily created.
   RefPtr<Headers> mHeaders;
   RefPtr<AbortSignal> mSignal;
+  RefPtr<FetchStreamReader> mFetchStreamReader;
 };
 
 } // namespace dom

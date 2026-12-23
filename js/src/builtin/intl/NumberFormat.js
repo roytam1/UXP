@@ -53,6 +53,14 @@ function resolveNumberFormatInternals(lazyNumberFormatData) {
         internalProps.currencyDisplay = lazyNumberFormatData.currencyDisplay;
     }
 
+    // Steps 21, 23.
+    if (s === "unit") {
+        internalProps.unit = lazyNumberFormatData.unit;
+        internalProps.unitDisplay = lazyNumberFormatData.unitDisplay;
+        internalProps.unitLabel = UnitDisplayLabel(internalProps.unit,
+                                                  internalProps.unitDisplay);
+    }
+
     // Step 22.
     internalProps.minimumIntegerDigits = lazyNumberFormatData.minimumIntegerDigits;
 
@@ -264,7 +272,7 @@ function InitializeNumberFormat(numberFormat, thisValue, locales, options) {
     //
     //   {
     //     requestedLocales: List of locales,
-    //     style: "decimal" / "percent" / "currency",
+    //     style: "decimal" / "percent" / "currency" / "unit",
     //
     //     // fields present only if style === "currency":
     //     currency: a well-formed currency code (IsWellFormedCurrencyCode),
@@ -330,7 +338,8 @@ function InitializeNumberFormat(numberFormat, thisValue, locales, options) {
 
     // Compute formatting options.
     // Step 12.
-    var s = GetOption(options, "style", "string", ["decimal", "percent", "currency"], "decimal");
+    var s = GetOption(options, "style", "string",
+                      ["decimal", "percent", "currency", "unit"], "decimal");
     lazyNumberFormatData.style = s;
 
     // Steps 14-17.
@@ -353,7 +362,20 @@ function InitializeNumberFormat(numberFormat, thisValue, locales, options) {
     if (s === "currency")
         lazyNumberFormatData.currencyDisplay = cd;
 
-    // Steps 22-25.
+    // Steps 20-23.
+    if (s === "unit") {
+        var u = GetOption(options, "unit", "string", sanctionedUnitIdentifiers, undefined);
+        if (u === undefined)
+            ThrowTypeError(JSMSG_UNDEFINED_UNIT);
+
+        var ud = GetOption(options, "unitDisplay", "string",
+                           ["narrow", "short", "long"], "short");
+
+        lazyNumberFormatData.unit = u;
+        lazyNumberFormatData.unitDisplay = ud;
+    }
+
+    // Steps 24-26.
     var mnfdDefault, mxfdDefault;
     if (s === "currency") {
         mnfdDefault = cDigits;
@@ -364,7 +386,7 @@ function InitializeNumberFormat(numberFormat, thisValue, locales, options) {
     }
     SetNumberFormatDigitOptions(lazyNumberFormatData, options, mnfdDefault, mxfdDefault);
 
-    // Steps 23.
+    // Steps 27-28.
     var g = GetOption(options, "useGrouping", "boolean", undefined, true);
     lazyNumberFormatData.useGrouping = g;
 
@@ -391,6 +413,64 @@ function InitializeNumberFormat(numberFormat, thisValue, locales, options) {
     return numberFormat;
 }
 
+/**
+ * ECMA-402 Table 6, "Sanctioned unit identifiers".
+ */
+var sanctionedUnitIdentifiers = [
+    "acre", "bit", "byte", "celsius", "centimeter", "day", "degree",
+    "fahrenheit", "fluid-ounce", "foot", "gallon", "gigabit", "gigabyte",
+    "gram", "hectare", "hour", "inch", "kilobit", "kilobyte", "kilogram",
+    "kilometer", "liter", "megabit", "megabyte", "meter", "microsecond",
+    "mile", "mile-scandinavian", "milliliter", "millimeter", "millisecond",
+    "minute", "month", "nanosecond", "ounce", "percent", "petabyte",
+    "pound", "second", "stone", "terabit", "terabyte", "week", "yard", "year",
+];
+
+/**
+ * Unit labels by display width: [narrow, short, long].  Falls back to the
+ * identifier itself for units without an entry.
+ */
+var unitDisplayLabels = {
+    byte: ["byte", "byte", "bytes"],
+    celsius: ["\u00B0C", "\u00B0C", "degrees Celsius"],
+    centimeter: ["cm", "cm", "centimeters"],
+    day: ["d", "day", "days"],
+    fahrenheit: ["\u00B0F", "\u00B0F", "degrees Fahrenheit"],
+    foot: ["ft", "ft", "feet"],
+    gigabyte: ["GB", "GB", "gigabytes"],
+    gram: ["g", "g", "grams"],
+    hour: ["h", "hr", "hours"],
+    inch: ["in", "in", "inches"],
+    kilobyte: ["kB", "kB", "kilobytes"],
+    kilogram: ["kg", "kg", "kilograms"],
+    kilometer: ["km", "km", "kilometers"],
+    liter: ["L", "L", "liters"],
+    megabyte: ["MB", "MB", "megabytes"],
+    meter: ["m", "m", "meters"],
+    microsecond: ["\u00B5s", "\u00B5s", "microseconds"],
+    mile: ["mi", "mi", "miles"],
+    milliliter: ["mL", "mL", "milliliters"],
+    millimeter: ["mm", "mm", "millimeters"],
+    millisecond: ["ms", "ms", "milliseconds"],
+    minute: ["m", "min", "minutes"],
+    month: ["mo", "mo", "months"],
+    nanosecond: ["ns", "ns", "nanoseconds"],
+    ounce: ["oz", "oz", "ounces"],
+    percent: ["%", "%", "percent"],
+    pound: ["lb", "lb", "pounds"],
+    second: ["s", "sec", "seconds"],
+    terabyte: ["TB", "TB", "terabytes"],
+    week: ["w", "wk", "weeks"],
+    yard: ["yd", "yd", "yards"],
+    year: ["y", "yr", "years"],
+};
+
+function UnitDisplayLabel(unit, display) {
+    var entry = unitDisplayLabels[unit];
+    if (entry === undefined)
+        return unit;
+    return entry[display === "narrow" ? 0 : display === "short" ? 1 : 2];
+}
 
 /**
  * Mapping from currency codes to the number of decimal digits used for them.
@@ -591,6 +671,14 @@ function Intl_NumberFormat_resolvedOptions() {
     if (hasOwn("currency", internals)) {
         _DefineDataProperty(result, "currency", internals.currency);
         _DefineDataProperty(result, "currencyDisplay", internals.currencyDisplay);
+    }
+
+    // unit and unitDisplay are only present for unit formatters.
+    assert(hasOwn("unit", internals) === (internals.style === "unit"),
+           "unit is present iff style is 'unit'");
+    if (hasOwn("unit", internals)) {
+        _DefineDataProperty(result, "unit", internals.unit);
+        _DefineDataProperty(result, "unitDisplay", internals.unitDisplay);
     }
 
     // Min/Max fraction digits are either both present or not present at all.

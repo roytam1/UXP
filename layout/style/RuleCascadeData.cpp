@@ -38,7 +38,7 @@
 #include "nsAttrName.h"
 #include "nsTArray.h"
 #include "nsIMediaList.h"
-#include "nsContainerCondition.h"
+#include "nsConditionTree.h"
 #include "nsCSSRules.h"
 #include "nsStyleSet.h"
 #include "mozilla/dom/Element.h"
@@ -827,14 +827,14 @@ ResolveStyleQueryText(const nsAString& aText, const CSSVariableValues* aVars,
 // Compare two already normalised style values.  Without an operator this is
 // plain equality.  Ordering needs both sides to be a number with the same
 // unit; anything else is not comparable and stays unknown.
-static ContainerEval
+static ConditionEval
 CompareStyleValues(const nsAString& aActual, const nsAString& aWanted,
-                   ContainerStyleQuery::StyleQueryOperator aOperator)
+                   StyleQuery::StyleQueryOperator aOperator)
 {
-  if (aOperator == ContainerStyleQuery::eNone ||
-      aOperator == ContainerStyleQuery::eEquals) {
-    return aActual.Equals(aWanted) ? ContainerEval::True
-                                   : ContainerEval::False;
+  if (aOperator == StyleQuery::eNone ||
+      aOperator == StyleQuery::eEquals) {
+    return aActual.Equals(aWanted) ? ConditionEval::True
+                                   : ConditionEval::False;
   }
 
   auto split = [](const nsAString& aValue, float& aNumber, nsAutoString& aUnit) {
@@ -875,33 +875,33 @@ CompareStyleValues(const nsAString& aActual, const nsAString& aWanted,
   if (!split(aActual, actual, actualUnit) ||
       !split(aWanted, wanted, wantedUnit) ||
       !actualUnit.Equals(wantedUnit)) {
-    return ContainerEval::Unknown;
+    return ConditionEval::Unknown;
   }
 
   switch (aOperator) {
-    case ContainerStyleQuery::eLessThan:
-      return actual < wanted ? ContainerEval::True : ContainerEval::False;
-    case ContainerStyleQuery::eLessThanEqual:
-      return actual <= wanted ? ContainerEval::True : ContainerEval::False;
-    case ContainerStyleQuery::eGreaterThan:
-      return actual > wanted ? ContainerEval::True : ContainerEval::False;
-    case ContainerStyleQuery::eGreaterThanEqual:
-      return actual >= wanted ? ContainerEval::True : ContainerEval::False;
+    case StyleQuery::eLessThan:
+      return actual < wanted ? ConditionEval::True : ConditionEval::False;
+    case StyleQuery::eLessThanEqual:
+      return actual <= wanted ? ConditionEval::True : ConditionEval::False;
+    case StyleQuery::eGreaterThan:
+      return actual > wanted ? ConditionEval::True : ConditionEval::False;
+    case StyleQuery::eGreaterThanEqual:
+      return actual >= wanted ? ConditionEval::True : ConditionEval::False;
     default:
-      return ContainerEval::Unknown;
+      return ConditionEval::Unknown;
   }
 }
 
 // Compare one parsed style() query against the container's computed style.
 // Anything that cannot be answered is unknown, so that "not style(...)" stays
 // unknown instead of turning into a match.
-static ContainerEval
-StyleQueryAgainstContainer(const ContainerStyleQuery& aQuery,
+static ConditionEval
+StyleQueryAgainstContainer(const StyleQuery& aQuery,
                            Element* aContainer, nsPresContext* aPresContext)
 {
   nsIFrame* frame = aContainer->GetPrimaryFrame();
   if (!frame) {
-    return ContainerEval::Unknown;
+    return ConditionEval::Unknown;
   }
   nsStyleContext* sc = frame->StyleContext();
 
@@ -917,14 +917,14 @@ StyleQueryAgainstContainer(const ContainerStyleQuery& aQuery,
     switch (aQuery.mValueType) {
       case CSSVariableDeclarations::eTokenStream: {
         if (!found) {
-          return ContainerEval::False;
+          return ConditionEval::False;
         }
-        if (!aQuery.mHasValue && aQuery.mOperator == ContainerStyleQuery::eNone) {
-          return ContainerEval::True;
+        if (!aQuery.mHasValue && aQuery.mOperator == StyleQuery::eNone) {
+          return ConditionEval::True;
         }
         nsAutoString wanted;
         if (!ResolveStyleQueryText(aQuery.mValueText, &vars, wanted)) {
-          return ContainerEval::Unknown;
+          return ConditionEval::Unknown;
         }
         nsAutoString got, want;
         NormaliseTokenStream(actual, got);
@@ -940,8 +940,8 @@ StyleQueryAgainstContainer(const ContainerStyleQuery& aQuery,
         const bool inheritedFound =
           parent && parent->StyleVariables()->mVariables.Get(name, inherited);
         if (!found || !inheritedFound) {
-          return (found == inheritedFound) ? ContainerEval::True
-                                           : ContainerEval::False;
+          return (found == inheritedFound) ? ConditionEval::True
+                                           : ConditionEval::False;
         }
         nsAutoString got, want;
         NormaliseTokenStream(actual, got);
@@ -953,7 +953,7 @@ StyleQueryAgainstContainer(const ContainerStyleQuery& aQuery,
         // initial, unset and revert all land on the guaranteed-invalid value
         // for a custom property, which is simply absent from the computed set.
         // The set carries no cascade origin, so they are not told apart.
-        return found ? ContainerEval::False : ContainerEval::True;
+        return found ? ConditionEval::False : ConditionEval::True;
     }
   }
 
@@ -962,7 +962,7 @@ StyleQueryAgainstContainer(const ContainerStyleQuery& aQuery,
   nsIDocument* doc = aContainer->OwnerDoc();
   nsIPresShell* shell = doc->GetShell();
   if (!shell) {
-    return ContainerEval::Unknown;
+    return ConditionEval::Unknown;
   }
   RefPtr<nsComputedDOMStyle> computed =
     NS_NewComputedDOMStyle(aContainer, EmptyString(), doc,
@@ -972,10 +972,10 @@ StyleQueryAgainstContainer(const ContainerStyleQuery& aQuery,
       NS_FAILED(computed->GetPropertyValue(aQuery.mProperty, actualText)) ||
       actualText.IsEmpty()) {
     // Unknown property, or one the computed-style table cannot serialise.
-    return ContainerEval::Unknown;
+    return ConditionEval::Unknown;
   }
   if (!aQuery.mHasValue) {
-    return ContainerEval::True;
+    return ConditionEval::True;
   }
 
   // Parse the computed text so both sides compare as values rather than as
@@ -985,13 +985,13 @@ StyleQueryAgainstContainer(const ContainerStyleQuery& aQuery,
   parser.ParseLonghandProperty(aQuery.mProperty, actualText, nullptr, nullptr,
                                nullptr, actual);
   if (eCSSUnit_Null == actual.GetUnit()) {
-    return ContainerEval::Unknown;
+    return ConditionEval::Unknown;
   }
 
   // Ordering has to be answered before the equality shortcut, or `--x < 5`
   // would come back true on a value of exactly 5.  Both sides go back to text
   // and the shared comparison handles the rest.
-  if (aQuery.mOperator != ContainerStyleQuery::eNone) {
+  if (aQuery.mOperator != StyleQuery::eNone) {
     nsAutoString actualSerialised, wantedSerialised;
     actual.AppendToString(aQuery.mProperty, actualSerialised,
                           nsCSSValue::eNormalized);
@@ -1004,16 +1004,16 @@ StyleQueryAgainstContainer(const ContainerStyleQuery& aQuery,
   }
 
   if (actual == aQuery.mValue) {
-    return ContainerEval::True;
+    return ConditionEval::True;
   }
   // A computed value is canonicalised, so "red" and "rgb(255, 0, 0)" differ as
   // values while being the same colour; compare colours as colours.
   nscolor got, want;
   if (nsRuleNode::ComputeColor(actual, aPresContext, sc, got) &&
       nsRuleNode::ComputeColor(aQuery.mValue, aPresContext, sc, want)) {
-    return got == want ? ContainerEval::True : ContainerEval::False;
+    return got == want ? ConditionEval::True : ConditionEval::False;
   }
-  return ContainerEval::False;
+  return ConditionEval::False;
 }
 
 // The reference length for one axis of a container query length unit.  The
@@ -1152,28 +1152,28 @@ FindQueryContainerForStyleContext(nsStyleContext* aStyleContext, bool aBlockAxis
 }
 
 // Compares a measured value against the required one for a given range.
-static ContainerEval
+static ConditionEval
 CompareFeatureValue(float aActual, float aRequired,
                     nsMediaExpression::Range aRange)
 {
   switch (aRange) {
     case nsMediaExpression::eMin:
-      return aActual >= aRequired ? ContainerEval::True
-                                  : ContainerEval::False;
+      return aActual >= aRequired ? ConditionEval::True
+                                  : ConditionEval::False;
     case nsMediaExpression::eMinExclusive:
-      return aActual > aRequired ? ContainerEval::True
-                                 : ContainerEval::False;
+      return aActual > aRequired ? ConditionEval::True
+                                 : ConditionEval::False;
     case nsMediaExpression::eMax:
-      return aActual <= aRequired ? ContainerEval::True
-                                  : ContainerEval::False;
+      return aActual <= aRequired ? ConditionEval::True
+                                  : ConditionEval::False;
     case nsMediaExpression::eMaxExclusive:
-      return aActual < aRequired ? ContainerEval::True
-                                 : ContainerEval::False;
+      return aActual < aRequired ? ConditionEval::True
+                                 : ConditionEval::False;
     case nsMediaExpression::eEqual:
-      return aActual == aRequired ? ContainerEval::True
-                                  : ContainerEval::False;
+      return aActual == aRequired ? ConditionEval::True
+                                  : ConditionEval::False;
     default:
-      return ContainerEval::Unknown;
+      return ConditionEval::Unknown;
   }
 }
 
@@ -1181,13 +1181,13 @@ CompareFeatureValue(float aActual, float aRequired,
 // root element's font size.  A leaf the selected container cannot answer still
 // counts: the dependency is on the value, not on whether it matches.
 static bool
-ConditionUsesRootEM(const nsContainerCondition& aCondition)
+ConditionUsesRootEM(const nsConditionTree& aCondition)
 {
-  if (aCondition.GetKind() == nsContainerCondition::eFeature &&
+  if (aCondition.GetKind() == nsConditionTree::eFeature &&
       aCondition.GetExpression().mValue.GetUnit() == eCSSUnit_RootEM) {
     return true;
   }
-  for (const RefPtr<nsContainerCondition>& operand : aCondition.GetOperands()) {
+  for (const RefPtr<nsConditionTree>& operand : aCondition.GetOperands()) {
     if (ConditionUsesRootEM(*operand)) {
       return true;
     }
@@ -1195,7 +1195,7 @@ ConditionUsesRootEM(const nsContainerCondition& aCondition)
   return false;
 }
 
-static ContainerEval
+static ConditionEval
 SizeFeatureAgainstContainer(const nsMediaExpression* aExpr,
                             const ContainerSize& aSize,
                             nsPresContext* aPresContext,
@@ -1203,7 +1203,7 @@ SizeFeatureAgainstContainer(const nsMediaExpression* aExpr,
 {
   // Belt and braces: an expression is only valid once its feature resolved.
   if (!aExpr->mFeature || !aExpr->mFeature->mName) {
-    return ContainerEval::Unknown;
+    return ConditionEval::Unknown;
   }
 
   // Feature atoms are spelled with hyphens ("min-width") but the gkAtoms in
@@ -1219,7 +1219,7 @@ SizeFeatureAgainstContainer(const nsMediaExpression* aExpr,
       if (!name.EqualsLiteral("aspectratio") ||
           !aSize.mBlockQueryable || aSize.mHeight <= 0.0f ||
           value.GetUnit() != eCSSUnit_Array) {
-        return ContainerEval::Unknown;
+        return ConditionEval::Unknown;
       }
       const nsCSSValue::Array* ratio = value.GetArrayValue();
       if (ratio->Count() != 2 ||
@@ -1228,7 +1228,7 @@ SizeFeatureAgainstContainer(const nsMediaExpression* aExpr,
           ratio->Item(1).GetFloatValue() <= 0.0f) {
         // A zero denominator is a legal infinite ratio, but not worth
         // special-casing until something needs it.
-        return ContainerEval::Unknown;
+        return ConditionEval::Unknown;
       }
       // The ratio is scale invariant, so the unit the rect is measured in
       // drops out and no app-unit conversion is needed.
@@ -1243,21 +1243,21 @@ SizeFeatureAgainstContainer(const nsMediaExpression* aExpr,
       if (!name.EqualsLiteral("orientation") ||
           !aSize.mBlockQueryable ||
           value.GetUnit() != eCSSUnit_Enumerated) {
-        return ContainerEval::Unknown;
+        return ConditionEval::Unknown;
       }
       // Square containers are portrait, as in GetOrientation.
       int32_t actual = aSize.mWidth > aSize.mHeight
                          ? NS_STYLE_ORIENTATION_LANDSCAPE
                          : NS_STYLE_ORIENTATION_PORTRAIT;
-      return value.GetIntValue() == actual ? ContainerEval::True
-                                           : ContainerEval::False;
+      return value.GetIntValue() == actual ? ConditionEval::True
+                                           : ConditionEval::False;
     }
 
     case nsMediaFeature::eLength:
       break;
 
     default:
-      return ContainerEval::Unknown;
+      return ConditionEval::Unknown;
   }
 
   float actual;
@@ -1284,10 +1284,10 @@ SizeFeatureAgainstContainer(const nsMediaExpression* aExpr,
     queryable = aSize.mBlockQueryable;
   } else {
     // device-width, resolution, etc.
-    return ContainerEval::Unknown;
+    return ConditionEval::Unknown;
   }
   if (!queryable) {
-    return ContainerEval::Unknown;
+    return ConditionEval::Unknown;
   }
 
   float required;
@@ -1328,7 +1328,7 @@ SizeFeatureAgainstContainer(const nsMediaExpression* aExpr,
     }
     required = reference * value.GetFloatValue() / 100.0f;
   } else {
-    return ContainerEval::Unknown;
+    return ConditionEval::Unknown;
   }
 
   return CompareFeatureValue(actual, required, aExpr->mRange);
@@ -1364,12 +1364,12 @@ FeatureNeedsBlockAxis(const nsMediaExpression& aExpr, bool aVertical)
 
 // True when any leaf in the tree needs the block axis.
 static bool
-ConditionNeedsBlockAxis(const nsContainerCondition& aCondition, bool aVertical)
+ConditionNeedsBlockAxis(const nsConditionTree& aCondition, bool aVertical)
 {
-  if (aCondition.GetKind() == nsContainerCondition::eFeature) {
+  if (aCondition.GetKind() == nsConditionTree::eFeature) {
     return FeatureNeedsBlockAxis(aCondition.GetExpression(), aVertical);
   }
-  for (const RefPtr<nsContainerCondition>& operand : aCondition.GetOperands()) {
+  for (const RefPtr<nsConditionTree>& operand : aCondition.GetOperands()) {
     if (ConditionNeedsBlockAxis(*operand, aVertical)) {
       return true;
     }
@@ -1378,27 +1378,27 @@ ConditionNeedsBlockAxis(const nsContainerCondition& aCondition, bool aVertical)
 }
 
 namespace {
-class ContainerConditionEvaluator final : public nsContainerConditionEvaluator
+class ContainerEvaluator final : public nsConditionEvaluator
 {
 public:
-  ContainerConditionEvaluator(const ContainerSize& aSize,
+  ContainerEvaluator(const ContainerSize& aSize,
                               nsPresContext* aPresContext, Element* aElement,
                               const nsString& aName)
     : mSize(aSize), mPresContext(aPresContext), mElement(aElement),
       mName(aName) {}
 
-  ContainerEval EvaluateFeature(const nsMediaExpression& aExpression) override
+  ConditionEval EvaluateFeature(const nsMediaExpression& aExpression) override
   {
     return SizeFeatureAgainstContainer(&aExpression, mSize, mPresContext,
                                        mSize.mFontSize);
   }
 
-  ContainerEval EvaluateStyle(const nsContainerCondition& aCondition) override
+  ConditionEval EvaluateStyle(const nsConditionTree& aCondition) override
   {
     Element* container = nullptr;
     if (!FindStyleContainer(mElement, mName, mPresContext, &container)) {
       // No style container, so nothing can answer it.
-      return ContainerEval::Unknown;
+      return ConditionEval::Unknown;
     }
     return StyleQueryAgainstContainer(aCondition.GetStyle(), container,
                                       mPresContext);
@@ -1415,12 +1415,12 @@ private:
 // True when the tree holds a size feature.  A tree of style() leaves alone needs
 // no size container, so the size walk must not be allowed to fail it.
 static bool
-ConditionHasSizeFeature(const nsContainerCondition& aCondition)
+ConditionHasSizeFeature(const nsConditionTree& aCondition)
 {
-  if (aCondition.GetKind() == nsContainerCondition::eFeature) {
+  if (aCondition.GetKind() == nsConditionTree::eFeature) {
     return true;
   }
-  for (const RefPtr<nsContainerCondition>& operand : aCondition.GetOperands()) {
+  for (const RefPtr<nsConditionTree>& operand : aCondition.GetOperands()) {
     if (ConditionHasSizeFeature(*operand)) {
       return true;
     }
@@ -1430,11 +1430,11 @@ ConditionHasSizeFeature(const nsContainerCondition& aCondition)
 
 // The tree is evaluated against the nearest eligible container with
 // three-valued logic; unknown resolves false.
-static ContainerEval
-EvaluateContainerCondition(const nsContainerConditionPair& aPair,
+static ConditionEval
+EvaluateContainerCondition(const ConditionPair& aPair,
                            Element* aElement, nsPresContext* aPresContext)
 {
-  const nsContainerCondition* aCondition = aPair.mCondition;
+  const nsConditionTree* aCondition = aPair.mCondition;
   const nsString& aName = aPair.mName;
   ContainerSize size;
 
@@ -1442,8 +1442,8 @@ EvaluateContainerCondition(const nsContainerConditionPair& aPair,
   if (!aCondition) {
     return FindQueryContainer(aElement, aName, size, aPresContext, false,
                               false, nullptr)
-             ? ContainerEval::True
-             : ContainerEval::False;
+             ? ConditionEval::True
+             : ConditionEval::False;
   }
 
   // Arm the root-font dependency before the container walk, which can fail.
@@ -1474,7 +1474,7 @@ EvaluateContainerCondition(const nsContainerConditionPair& aPair,
   if (needsSize &&
       !FindQueryContainer(aElement, aName, size, aPresContext, blockAxis,
                           usesRootEM, &container)) {
-    return ContainerEval::False;
+    return ConditionEval::False;
   }
 
   // Container query length units measure the container's ancestors, so they
@@ -1487,7 +1487,7 @@ EvaluateContainerCondition(const nsContainerConditionPair& aPair,
       UnitReferenceForAxis(container, true, size.mVertical, aPresContext);
   }
 
-  ContainerConditionEvaluator evaluator(size, aPresContext, aElement, aName);
+  ContainerEvaluator evaluator(size, aPresContext, aElement, aName);
   return aCondition->Matches(evaluator);
 }
 
@@ -1575,13 +1575,13 @@ ContentEnumFunc(const RuleValue& value,
                                                : eLookForRelevantLink)) {
       // Every @container level must match, and within a level any alternative
       // does.  No levels at all is an ordinary rule and always applies.
-      for (const nsContainerConditionGroup& group :
+      for (const ConditionGroup& group :
              value.mRule->GetContainerConditions()) {
         bool matched = false;
-        for (const nsContainerConditionPair& pair : group) {
+        for (const ConditionPair& pair : group) {
           if (EvaluateContainerCondition(pair, data->mElement,
                                          data->mPresContext) ==
-              ContainerEval::True) {
+              ConditionEval::True) {
             matched = true;
             break;
           }

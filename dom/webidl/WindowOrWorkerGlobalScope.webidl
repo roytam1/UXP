@@ -39,6 +39,10 @@ interface mixin WindowOrWorkerGlobalScope {
   // microtask queuing
   void queueMicrotask(VoidFunction callback);
 
+  // https://html.spec.whatwg.org/multipage/webappapis.html#dom-reporterror
+  // Never throws, so it must not be marked [Throws].
+  void reportError(any e);
+
   // ImageBitmap
   [Throws]
   Promise<ImageBitmap> createImageBitmap(ImageBitmapSource aImage);

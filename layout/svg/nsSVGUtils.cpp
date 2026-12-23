@@ -781,6 +781,57 @@ nsSVGUtils::PaintFrameWithEffects(nsIFrame *aFrame,
 
   DrawResult result = DrawResult::SUCCESS;
 
+  /* Apply backdrop-filter before painting the SVG element itself */
+  if (aFrame->StyleEffects()->HasBackdropFilters()) {
+    nsSVGFilterProperty* backdropProp =
+      nsSVGEffects::GetBackdropFilterProperty(aFrame);
+    if (backdropProp && backdropProp->ReferencesValidResources()) {
+      DrawTarget* dt = target->GetDrawTarget();
+      RefPtr<SourceSurface> backdropSnapshot = dt->Snapshot();
+      if (backdropSnapshot) {
+        class SVGBackdropPaintCallback : public nsSVGFilterPaintCallback {
+        public:
+          explicit SVGBackdropPaintCallback(SourceSurface* aSurface,
+                                            const Matrix& aInvTransform)
+            : mSurface(aSurface)
+            , mInvTransform(aInvTransform)
+          {}
+          DrawResult Paint(gfxContext& aContext, nsIFrame* aTarget,
+                           const gfxMatrix& aTransform,
+                           const nsIntRect* aDirtyRect) override
+          {
+            DrawTarget* outDT = aContext.GetDrawTarget();
+            Matrix oldTransform = outDT->GetTransform();
+            outDT->SetTransform(Matrix());
+            IntSize sz = mSurface->GetSize();
+            outDT->DrawSurface(mSurface,
+                               Rect(0, 0, sz.width, sz.height),
+                               Rect(0, 0, sz.width, sz.height));
+            outDT->SetTransform(oldTransform);
+            return DrawResult::SUCCESS;
+          }
+        private:
+          RefPtr<SourceSurface> mSurface;
+          Matrix mInvTransform;
+        };
+
+        gfxRect bbox = GetBBox(aFrame);
+        if (!bbox.IsEmpty()) {
+          gfxContextAutoSaveRestore autoSR(target);
+          target->NewPath();
+          target->Rectangle(bbox);
+          target->Clip();
+
+          Matrix invTransform = dt->GetTransform();
+          invTransform.Invert();
+          SVGBackdropPaintCallback backdropCallback(backdropSnapshot, invTransform);
+          nsFilterInstance::PaintBackdropFilter(aFrame, dt, aTransform,
+                                                &backdropCallback, nullptr);
+        }
+      }
+    }
+  }
+
   /* Paint the child */
   if (effectProperties.HasValidFilter()) {
     nsRegion* dirtyRegion = nullptr;

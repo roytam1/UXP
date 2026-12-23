@@ -316,18 +316,20 @@ VS_BLEND_OUTPUT LayerQuadBlendMaskVS(const VS_INPUT aVertex)
 // to a compatible pixel shader input.
 float4 ComputeBlendSourceColor(const VS_BLEND_OUTPUT aVertex)
 {
+  float4 color = float4(0.0, 0.0, 0.0, 1.0);
   if (iBlendConfig.y == PS_MASK_NONE) {
     VS_OUTPUT tmp;
     tmp.vPosition = aVertex.vPosition;
     tmp.vTexCoords = aVertex.vTexCoords;
     if (iBlendConfig.x == PS_LAYER_RGB) {
-      return RGBShader(tmp);
+      color = RGBShader(tmp);
     } else if (iBlendConfig.x == PS_LAYER_RGBA) {
-      return RGBAShader(tmp);
+      color = RGBAShader(tmp);
     } else if (iBlendConfig.x == PS_LAYER_YCBCR) {
-      return YCbCrShader(tmp);
+      color = YCbCrShader(tmp);
+    } else {
+      color = SolidColorShader(tmp);
     }
-    return SolidColorShader(tmp);
   } else if (iBlendConfig.y == PS_MASK) {
     VS_MASK_OUTPUT tmp;
     tmp.vPosition = aVertex.vPosition;
@@ -335,16 +337,17 @@ float4 ComputeBlendSourceColor(const VS_BLEND_OUTPUT aVertex)
     tmp.vMaskCoords = aVertex.vMaskCoords;
 
     if (iBlendConfig.x == PS_LAYER_RGB) {
-      return RGBShaderMask(tmp);
+      color = RGBShaderMask(tmp);
     } else if (iBlendConfig.x == PS_LAYER_RGBA) {
-      return RGBAShaderMask(tmp);
+      color = RGBAShaderMask(tmp);
     } else if (iBlendConfig.x == PS_LAYER_YCBCR) {
-      return YCbCrShaderMask(tmp);
+      color = YCbCrShaderMask(tmp);
+    } else {
+      color = SolidColorShaderMask(tmp);
     }
-    return SolidColorShaderMask(tmp);
   }
 
-  return float4(0.0, 0.0, 0.0, 1.0);
+  return color;
 }
 
 float3 ChooseBlendFunc(float3 dest, float3 src)
@@ -415,4 +418,46 @@ float4 BlendShader(const VS_BLEND_OUTPUT aVertex) : SV_Target
   result.rgb = (1.0 - backdrop.a) * source.rgb + backdrop.a * result.rgb;
   result.rgb *= result.a;
   return result;
+}
+
+// Backdrop-filter separable 1D Gaussian blur shader.
+// fLayerColor = (dirX, dirY, sigma, radius), mYuvColorMatrix[0].xy = (uvMaxX, uvMaxY)
+float4 BackdropBlurShader(const VS_OUTPUT aVertex) : SV_Target
+{
+  float2 dir = fLayerColor.xy;
+  float sigma = fLayerColor.z;
+  int radius = (int)fLayerColor.w;
+  float2 uvMax = mYuvColorMatrix[0].xy;
+  if (sigma <= 0.0 || radius <= 0) {
+    return tRGB.SampleLevel(sSampler, aVertex.vTexCoords, 0);
+  }
+  float invTwoSigmaSq = -0.5 / (sigma * sigma);
+  float4 sum = tRGB.SampleLevel(sSampler, aVertex.vTexCoords, 0);
+  float weightSum = 1.0;
+  [loop]
+  for (int i = 1; i <= 48; ++i) {
+    if (i > radius) {
+      break;
+    }
+    float fi = (float)i;
+    float w = exp(fi * fi * invTwoSigmaSq);
+    float2 off = dir * fi;
+    sum += tRGB.SampleLevel(sSampler, clamp(aVertex.vTexCoords + off, float2(0.0, 0.0), uvMax), 0) * w;
+    sum += tRGB.SampleLevel(sSampler, clamp(aVertex.vTexCoords - off, float2(0.0, 0.0), uvMax), 0) * w;
+    weightSum += 2.0 * w;
+  }
+  return sum / weightSum;
+}
+
+// Backdrop-filter 5x4 color matrix shader.
+// mYuvColorMatrix = 4x4 color matrix, fLayerColor = color offset
+float4 BackdropColorMatrixShader(const VS_OUTPUT aVertex) : SV_Target
+{
+  float4 c = tRGB.Sample(sSampler, aVertex.vTexCoords);
+  if (c.a > 0.0) {
+    c.rgb /= c.a;
+  }
+  float4 res = saturate(mul(mYuvColorMatrix, c) + fLayerColor);
+  res.rgb *= res.a;
+  return res;
 }

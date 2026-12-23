@@ -94,7 +94,7 @@ FetchDriver::Fetch(AbortSignal* aSignal, FetchDriverObserver* aObserver)
   // the operation.
   if (aSignal) {
     if (aSignal->Aborted()) {
-      Aborted();
+      RunAbortAlgorithm();
       return NS_OK;
     }
 
@@ -410,10 +410,14 @@ FetchDriver::FailWithNetworkError()
 #ifdef DEBUG
     mResponseAvailableCalled = true;
 #endif
-    mObserver->OnResponseEnd(FetchDriverObserver::eByNetworking);
+    mObserver->OnResponseEnd(FetchDriverObserver::eByNetworking,
+                             JS::UndefinedValue());
     mObserver = nullptr;
   }
-  
+
+  // Nothing left that could be aborted; stop retaining this driver.
+  Unfollow();
+
   mChannel = nullptr;
 }
 
@@ -784,9 +788,13 @@ FetchDriver::OnStopRequest(nsIRequest* aRequest,
       #endif
     }
 
-    mObserver->OnResponseEnd(FetchDriverObserver::eByNetworking);
+    mObserver->OnResponseEnd(FetchDriverObserver::eByNetworking,
+                             JS::UndefinedValue());
     mObserver = nullptr;
   }
+
+  // The response is complete; the signal has no further use for us.
+  Unfollow();
 
   mChannel = nullptr;
   return NS_OK;
@@ -915,13 +923,27 @@ FetchDriver::SetRequestHeaders(nsIHttpChannel* aChannel) const
   }
 }
 
-void FetchDriver::Aborted()
+void FetchDriver::RunAbortAlgorithm()
 {
+  // FetchDriverAbortActions may Unfollow(), and the follower array holds the
+  // only remaining reference once the observer is released.
+  RefPtr<FetchDriver> kungFuDeathGrip(this);
+  FetchDriverAbortActions(Signal());
+}
+
+void FetchDriver::FetchDriverAbortActions(AbortSignalImpl* aSignalImpl)
+{
+  MOZ_DIAGNOSTIC_ASSERT(NS_IsMainThread());
+
   if (mObserver) {
 #ifdef DEBUG
     mResponseAvailableCalled = true;
 #endif
-    mObserver->OnResponseEnd(FetchDriverObserver::eAborted);
+    JS::Value reason = JS::UndefinedValue();
+    if (aSignalImpl) {
+      reason = aSignalImpl->RawReason();
+    }
+    mObserver->OnResponseEnd(FetchDriverObserver::eAborted, reason);
     mObserver = nullptr;
   }
 
@@ -929,6 +951,9 @@ void FetchDriver::Aborted()
     mChannel->Cancel(NS_BINDING_ABORTED);
     mChannel = nullptr;
   }
+  // RunAbortSteps would clear this too, but be explicit: an aborted driver is
+  // finished and must not stay reachable from a long-lived signal.
+  Unfollow();
 }
 
 } // namespace dom
