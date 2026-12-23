@@ -5,6 +5,9 @@
 
 #include "mozilla/dom/InputEvent.h"
 #include "mozilla/TextEvents.h"
+#include "mozilla/EditorInputType.h"
+#include "mozilla/Maybe.h"
+#include "nsDOMString.h"
 #include "prtime.h"
 
 namespace mozilla {
@@ -34,6 +37,28 @@ NS_IMPL_RELEASE_INHERITED(InputEvent, UIEvent)
 NS_INTERFACE_MAP_BEGIN(InputEvent)
 NS_INTERFACE_MAP_END_INHERITING(UIEvent)
 
+void
+InputEvent::GetInputType(nsAString& aInputType)
+{
+  const char* inputType = ToChar(mEvent->AsEditorInputEvent()->mInputType);
+  if (inputType) {
+    aInputType.AssignASCII(inputType);
+  } else {
+    SetDOMStringToNull(aInputType);
+  }
+}
+
+void
+InputEvent::GetData(nsAString& aData)
+{
+  const Maybe<nsString>& data = mEvent->AsEditorInputEvent()->mData;
+  if (data.isSome()) {
+    aData = data.ref();
+  } else {
+    SetDOMStringToNull(aData);
+  }
+}
+
 bool
 InputEvent::IsComposing()
 {
@@ -53,6 +78,15 @@ InputEvent::Constructor(const GlobalObject& aGlobal,
   e->InitUIEvent(aType, aParam.mBubbles, aParam.mCancelable, view,
                  aParam.mDetail);
   InternalEditorInputEvent* internalEvent = e->mEvent->AsEditorInputEvent();
+  if (!aParam.mInputType.IsVoid()) {
+    EditorInputType inputType;
+    if (GetEditorInputType(aParam.mInputType, inputType)) {
+      internalEvent->mInputType = inputType;
+    }
+  }
+  if (!aParam.mData.IsVoid()) {
+    internalEvent->mData = Some(nsString(aParam.mData));
+  }
   internalEvent->mIsComposing = aParam.mIsComposing;
   e->SetTrusted(trusted);
   e->SetComposed(aParam.mComposed);

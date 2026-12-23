@@ -90,6 +90,16 @@ public:
                                      const nsRegion* aDirtyArea);
 
   /**
+   * Paint the backdrop-filter of the given frame using aPaintCallback to
+   * supply the backdrop image as SourceGraphic.
+   */
+  static nsresult PaintBackdropFilter(nsIFrame *aFilteredFrame,
+                                      DrawTarget* aDrawTarget,
+                                      const gfxMatrix& aTransform,
+                                      nsSVGFilterPaintCallback *aPaintCallback,
+                                      const nsRegion* aDirtyArea);
+
+  /**
    * Returns the post-filter area that could be dirtied when the given
    * pre-filter area of aFilteredFrame changes.
    * @param aPreFilterDirtyRegion The pre-filter area of aFilteredFrame that has

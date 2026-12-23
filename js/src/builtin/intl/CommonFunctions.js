@@ -734,6 +734,7 @@ function initializeIntlObject(obj, type, lazyData) {
            (type === "DateTimeFormat" && IsDateTimeFormat(obj)) ||
            (type === "NumberFormat" && IsNumberFormat(obj)) ||
            (type === "PluralRules" && IsPluralRules(obj)) ||
+           (type === "ListFormat" && IsListFormat(obj)) ||
            (type === "RelativeTimeFormat" && IsRelativeTimeFormat(obj)),
            "type must match the object's class");
     assert(IsObject(lazyData), "non-object lazy data");
@@ -817,6 +818,7 @@ function getIntlObjectInternals(obj) {
            (internals.type === "DateTimeFormat" && IsDateTimeFormat(obj)) ||
            (internals.type === "NumberFormat" && IsNumberFormat(obj)) ||
            (internals.type === "PluralRules" && IsPluralRules(obj)) ||
+           (internals.type === "ListFormat" && IsListFormat(obj)) ||
            (internals.type === "RelativeTimeFormat" && IsRelativeTimeFormat(obj)),
            "type must match the object's class");
     assert(hasOwn("lazyData", internals),
@@ -855,6 +857,9 @@ function getInternals(obj) {
         break;
       case "NumberFormat":
         internalProps = resolveNumberFormatInternals(internals.lazyData);
+        break;
+      case "ListFormat":
+        internalProps = resolveListFormatInternals(internals.lazyData);
         break;
       default: // type === "RelativeTimeFormat"
         internalProps = resolveRelativeTimeFormatInternals(internals.lazyData);

@@ -78,6 +78,27 @@ nsFilterInstance::PaintFilteredFrame(nsIFrame *aFilteredFrame,
   return instance.Render(aDrawTarget);
 }
 
+nsresult
+nsFilterInstance::PaintBackdropFilter(nsIFrame *aFilteredFrame,
+                                      DrawTarget* aDrawTarget,
+                                      const gfxMatrix& aTransform,
+                                      nsSVGFilterPaintCallback *aPaintCallback,
+                                      const nsRegion *aDirtyArea)
+{
+  auto& filterChain = aFilteredFrame->StyleEffects()->mBackdropFilters;
+  if (filterChain.IsEmpty()) {
+    return NS_OK;
+  }
+  UniquePtr<UserSpaceMetrics> metrics = UserSpaceMetricsForFrame(aFilteredFrame);
+  nsFilterInstance instance(aFilteredFrame, aFilteredFrame->GetContent(), *metrics,
+                            filterChain, /* InputIsTainted */ true, aPaintCallback,
+                            aTransform, aDirtyArea, nullptr, nullptr, nullptr);
+  if (!instance.IsInitialized()) {
+    return NS_OK;
+  }
+  return instance.Render(aDrawTarget);
+}
+
 nsRegion
 nsFilterInstance::GetPostFilterDirtyArea(nsIFrame *aFilteredFrame,
                                          const nsRegion& aPreFilterDirtyRegion)

@@ -454,6 +454,7 @@ nsComputedDOMStyle::GetPropertyValue(const nsAString& aPropertyName,
     nsCSSPropertyID prop =
       nsCSSProps::LookupProperty(aPropertyName, CSSEnabledState::eForAllContent);
     if (prop != eCSSProperty_UNKNOWN &&
+        prop < eCSSProperty_COUNT &&
         nsCSSProps::PropHasFlags(prop, CSS_PROPERTY_IS_ALIAS)) {
       const nsCSSPropertyID* subprops = nsCSSProps::SubpropertyEntryFor(prop);
       MOZ_ASSERT(subprops[1] == eCSSProperty_UNKNOWN,
@@ -462,7 +463,7 @@ nsComputedDOMStyle::GetPropertyValue(const nsAString& aPropertyName,
     }
     if (prop != eCSSProperty_UNKNOWN &&
         prop != eCSSProperty_all &&
-        nsCSSProps::IsShorthand(prop)) {
+        nsCSSProps::IsRealShorthand(prop)) {
       GetShorthandPropertyValue(prop, aReturn);
     }
   }
@@ -6798,22 +6799,32 @@ nsComputedDOMStyle::CreatePrimitiveValueForStyleFilter(
 }
 
 already_AddRefed<CSSValue>
-nsComputedDOMStyle::DoGetFilter()
+nsComputedDOMStyle::GetFilterValue(const nsTArray<nsStyleFilter>& aFilters)
 {
-  const nsTArray<nsStyleFilter>& filters = StyleEffects()->mFilters;
-
-  if (filters.IsEmpty()) {
+  if (aFilters.IsEmpty()) {
     RefPtr<nsROCSSPrimitiveValue> value = new nsROCSSPrimitiveValue;
     value->SetIdent(eCSSKeyword_none);
     return value.forget();
   }
 
   RefPtr<nsDOMCSSValueList> valueList = GetROCSSValueList(false);
-  for(uint32_t i = 0; i < filters.Length(); i++) {
-    RefPtr<CSSValue> value = CreatePrimitiveValueForStyleFilter(filters[i]);
+  for (uint32_t i = 0; i < aFilters.Length(); i++) {
+    RefPtr<CSSValue> value = CreatePrimitiveValueForStyleFilter(aFilters[i]);
     valueList->AppendCSSValue(value.forget());
   }
   return valueList.forget();
+}
+
+already_AddRefed<CSSValue>
+nsComputedDOMStyle::DoGetFilter()
+{
+  return GetFilterValue(StyleEffects()->mFilters);
+}
+
+already_AddRefed<CSSValue>
+nsComputedDOMStyle::DoGetBackdropFilter()
+{
+  return GetFilterValue(StyleEffects()->mBackdropFilters);
 }
 
 already_AddRefed<CSSValue>

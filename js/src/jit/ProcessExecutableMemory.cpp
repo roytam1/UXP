@@ -608,7 +608,7 @@ js::jit::AllocateExecutableMemory(size_t bytes, ProtectionSetting protection)
     js::Vector<void*, 8, SystemAllocPolicy> unused_maps;
     for (;;) {
         allocation = execMemory.allocate(bytes, protection);
-        if ((uintptr_t(allocation) >> 28) == (uintptr_t(allocation + bytes) >> 28))
+        if ((uintptr_t(allocation) >> 28) == ((uintptr_t(allocation) + bytes) >> 28))
             break;
         unused_maps.append(allocation);
     }

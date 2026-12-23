@@ -4506,6 +4506,15 @@ struct SetFontSizeCalcOps : public css::BasicCoordCalcOps,
   {
   }
 
+  float ComputeNumber(const nsCSSValue& aValue)
+  {
+    if (aValue.GetUnit() == eCSSUnit_Number) {
+      return aValue.GetFloatValue();
+    }
+    FloatLengthCalcOps ops(mStyleContext, mPresContext, mConditions);
+    return ComputeCalc(aValue, ops);
+  }
+
   result_type ComputeLeafValue(const nsCSSValue& aValue)
   {
     nscoord size;
@@ -11879,6 +11888,43 @@ nsRuleNode::ComputeEffectsData(void* aStartStruct,
         MOZ_ASSERT(styleFilter.GetType() != NS_STYLE_FILTER_NONE,
                    "filter should be set");
         effects->mFilters.AppendElement(styleFilter);
+        cur = cur->mNext;
+      }
+      break;
+    }
+    default:
+      NS_NOTREACHED("unexpected unit");
+  }
+
+  // backdrop-filter: url, none, inherit
+  const nsCSSValue* backdropFilterValue = aRuleData->ValueForBackdropFilter();
+  switch (backdropFilterValue->GetUnit()) {
+    case eCSSUnit_Null:
+      break;
+    case eCSSUnit_None:
+    case eCSSUnit_Initial:
+    case eCSSUnit_Unset:
+    case eCSSUnit_Revert:
+      effects->mBackdropFilters.Clear();
+      break;
+    case eCSSUnit_Inherit:
+      conditions.SetUncacheable();
+      effects->mBackdropFilters = parentEffects->mBackdropFilters;
+      break;
+    case eCSSUnit_List:
+    case eCSSUnit_ListDep: {
+      effects->mBackdropFilters.Clear();
+      const nsCSSValueList* cur = backdropFilterValue->GetListValue();
+      while (cur) {
+        nsStyleFilter styleFilter;
+        if (!SetStyleFilterToCSSValue(&styleFilter, cur->mValue, aContext,
+                                      mPresContext, conditions)) {
+          effects->mBackdropFilters.Clear();
+          break;
+        }
+        MOZ_ASSERT(styleFilter.GetType() != NS_STYLE_FILTER_NONE,
+                   "backdrop-filter should be set");
+        effects->mBackdropFilters.AppendElement(styleFilter);
         cur = cur->mNext;
       }
       break;

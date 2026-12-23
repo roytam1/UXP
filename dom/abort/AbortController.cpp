@@ -73,24 +73,29 @@ AbortSignal*
 AbortController::Signal()
 {
   if (!mSignal) {
-    mSignal = new AbortSignal(mGlobal, mAborted);
+    mSignal = AbortSignal::Create(mGlobal, SignalAborted::No,
+                                  JS::UndefinedHandleValue);
   }
 
   return mSignal;
 }
 
 void
-AbortController::Abort()
+AbortController::Abort(JSContext* aCx,
+                       JS::Handle<JS::Value> aReason)
 {
   if (mAborted) {
     return;
   }
 
+  if (!mSignal) {
+      mSignal = AbortSignal::Create(mGlobal, SignalAborted::No,
+                                    JS::UndefinedHandleValue);
+  }
   mAborted = true;
 
-  if (mSignal) {
-    mSignal->Abort();
-  }
+  JS::Rooted<JS::Value> reason(aCx, aReason);
+  mSignal->SignalAbort(aReason);
 }
 
 } // dom namespace

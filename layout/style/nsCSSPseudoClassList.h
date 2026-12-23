@@ -145,6 +145,13 @@ CSS_PSEUDO_CLASS(scope, ":scope", 0, "layout.css.scope-pseudo.enabled")
 CSS_PSEUDO_CLASS(mozAnyPrivate, ":-moz-any-private",
                  CSS_PSEUDO_CLASS_ENABLED_IN_UA_SHEETS_AND_CHROME, "")
 
+// https://html.spec.whatwg.org/multipage/custom-elements.html#the-defined-pseudo-class
+// Matches every element that is not a custom element, plus custom elements
+// that have a registered definition.  Deliberately unconditional: if custom
+// elements are disabled nothing is ever a custom element, so every element is
+// defined, which is the correct answer either way.
+CSS_PSEUDO_CLASS(defined, ":defined", 0, "")
+ 
 // :not needs to come at the end of the non-bit pseudo-class list, since
 // it doesn't actually get directly matched on in SelectorMatches.
 CSS_PSEUDO_CLASS(negation, ":not", 0, "")

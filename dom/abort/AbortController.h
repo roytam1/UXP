@@ -41,7 +41,7 @@ public:
   Signal();
 
   void
-  Abort();
+  Abort(JSContext* aCx, JS::Handle<JS::Value> aReason);
 
 private:
   ~AbortController() = default;

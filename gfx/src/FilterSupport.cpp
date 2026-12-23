@@ -4,6 +4,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include "FilterSupport.h"
+#include "nsStyleConsts.h"
 
 #include "mozilla/gfx/2D.h"
 #include "mozilla/gfx/Filters.h"
@@ -393,17 +394,29 @@ InterpolateFromIdentityMatrix(const float aToMatrix[20], float aAmount,
   aOutMatrix[12] = aAmount * aToMatrix[12] + oneMinusAmount;
 }
 
+// Luminance coefficients.
+static const float lumR = 0.2126f;
+static const float lumG = 0.7152f;
+static const float lumB = 0.0722f;
+
+static const float saturateMatrix[] =
+  { lumR, lumG, lumB, 0, 0,
+    lumR, lumG, lumB, 0, 0,
+    lumR, lumG, lumB, 0, 0,
+    0,    0,    0,    1, 0 };
+
+static const float sepiaMatrix[] =
+  { 0.393f, 0.769f, 0.189f, 0, 0,
+    0.349f, 0.686f, 0.168f, 0, 0,
+    0.272f, 0.534f, 0.131f, 0, 0,
+    0,      0,      0,      1, 0 };
+
 // Create a 4x5 color matrix for the different ways to specify color matrices
 // in SVG.
 static nsresult
 ComputeColorMatrix(uint32_t aColorMatrixType, const nsTArray<float>& aValues,
                    float aOutMatrix[20])
 {
-  // Luminance coefficients.
-  static const float lumR = 0.2126f;
-  static const float lumG = 0.7152f;
-  static const float lumB = 0.0722f;
-
   static const float oneMinusLumR = 1 - lumR;
   static const float oneMinusLumG = 1 - lumG;
   static const float oneMinusLumB = 1 - lumB;
@@ -413,18 +426,6 @@ ComputeColorMatrix(uint32_t aColorMatrixType, const nsTArray<float>& aValues,
       0,    0,    0,    0, 0,
       0,    0,    0,    0, 0,
       lumR, lumG, lumB, 0, 0 };
-
-  static const float saturateMatrix[] =
-    { lumR, lumG, lumB, 0, 0,
-      lumR, lumG, lumB, 0, 0,
-      lumR, lumG, lumB, 0, 0,
-      0,    0,    0,    1, 0 };
-
-  static const float sepiaMatrix[] =
-    { 0.393f, 0.769f, 0.189f, 0, 0,
-      0.349f, 0.686f, 0.168f, 0, 0,
-      0.272f, 0.534f, 0.131f, 0, 0,
-      0,      0,      0,      1, 0 };
 
   // Hue rotate specific coefficients.
   static const float hueRotateR = 0.143f;
@@ -2179,6 +2180,96 @@ AttributeMap::Set(AttributeName aName, const float* aValues, int32_t aLength)
 {
   mMap.Remove(aName);
   mMap.Put(aName, new Attribute(aValues, aLength));
+}
+
+/* static */ bool
+FilterSupport::ComputeColorMatrixForCSSFilter(uint8_t aFilterType,
+                                              float aParam,
+                                              Matrix5x4& aOutMatrix)
+{
+  auto setFromRowMajor20 = [&](const float m[20]) {
+    aOutMatrix = Matrix5x4(
+      m[0],  m[5],  m[10], m[15],
+      m[1],  m[6],  m[11], m[16],
+      m[2],  m[7],  m[12], m[17],
+      m[3],  m[8],  m[13], m[18],
+      m[4],  m[9],  m[14], m[19]);
+  };
+
+  switch (aFilterType) {
+    case NS_STYLE_FILTER_BRIGHTNESS: {
+      float amount = std::max(0.0f, aParam);
+      aOutMatrix = Matrix5x4(amount, 0, 0, 0,
+                             0, amount, 0, 0,
+                             0, 0, amount, 0,
+                             0, 0, 0, 1,
+                             0, 0, 0, 0);
+      return true;
+    }
+    case NS_STYLE_FILTER_CONTRAST: {
+      float amount = std::max(0.0f, aParam);
+      float intercept = -(0.5f * amount) + 0.5f;
+      aOutMatrix = Matrix5x4(amount, 0, 0, 0,
+                             0, amount, 0, 0,
+                             0, 0, amount, 0,
+                             0, 0, 0, 1,
+                             intercept, intercept, intercept, 0);
+      return true;
+    }
+    case NS_STYLE_FILTER_GRAYSCALE: {
+      float amount = std::min(1.0f, std::max(0.0f, aParam));
+      float m[20];
+      InterpolateFromIdentityMatrix(saturateMatrix, amount, m);
+      setFromRowMajor20(m);
+      return true;
+    }
+    case NS_STYLE_FILTER_SEPIA: {
+      float amount = std::min(1.0f, std::max(0.0f, aParam));
+      float m[20];
+      InterpolateFromIdentityMatrix(sepiaMatrix, amount, m);
+      setFromRowMajor20(m);
+      return true;
+    }
+    case NS_STYLE_FILTER_SATURATE: {
+      float s = std::max(0.0f, aParam);
+      float m[20];
+      InterpolateFromIdentityMatrix(saturateMatrix, 1.0f - s, m);
+      setFromRowMajor20(m);
+      return true;
+    }
+    case NS_STYLE_FILTER_HUE_ROTATE: {
+      float deg = static_cast<float>(aParam * 180.0 / M_PI);
+      nsTArray<float> vals;
+      vals.AppendElement(deg);
+      float m[20];
+      if (NS_FAILED(ComputeColorMatrix(SVG_FECOLORMATRIX_TYPE_HUE_ROTATE, vals, m))) {
+        return false;
+      }
+      setFromRowMajor20(m);
+      return true;
+    }
+    case NS_STYLE_FILTER_INVERT: {
+      float a = std::min(1.0f, std::max(0.0f, aParam));
+      float slope = 1.0f - 2.0f * a;
+      aOutMatrix = Matrix5x4(slope, 0, 0, 0,
+                             0, slope, 0, 0,
+                             0, 0, slope, 0,
+                             0, 0, 0, 1,
+                             a, a, a, 0);
+      return true;
+    }
+    case NS_STYLE_FILTER_OPACITY: {
+      float a = std::min(1.0f, std::max(0.0f, aParam));
+      aOutMatrix = Matrix5x4(1, 0, 0, 0,
+                             0, 1, 0, 0,
+                             0, 0, 1, 0,
+                             0, 0, 0, a,
+                             0, 0, 0, 0);
+      return true;
+    }
+    default:
+      return false;
+  }
 }
 
 } // namespace gfx

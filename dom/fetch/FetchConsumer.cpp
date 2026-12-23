@@ -8,6 +8,8 @@
 
 #include "nsIInputStreamPump.h"
 #include "nsProxyRelease.h"
+#include "mozilla/dom/TypedArray.h"
+#include "jsfriendapi.h"
 #include "WorkerPrivate.h"
 #include "WorkerRunnable.h"
 #include "WorkerScope.h"
@@ -581,6 +583,28 @@ FetchBodyConsumer<Derived>::ContinueConsumeBody(nsresult aStatus,
       MOZ_CRASH("This should not happen.");
       break;
     }
+    case CONSUME_BYTES: {
+      JS::Rooted<JSObject*> arrayBuffer(cx);
+      BodyUtil::ConsumeArrayBuffer(cx, &arrayBuffer, aResultLength, aResult,
+                                   error);
+
+      if (!error.Failed()) {
+        MOZ_ASSERT(arrayBuffer);
+        JS::Rooted<JSObject*> bytes(
+          cx, JS_NewUint8ArrayWithBuffer(cx, arrayBuffer, 0,
+                                         static_cast<int32_t>(aResultLength)));
+        if (!bytes) {
+          error.StealExceptionFromJSContext(cx);
+        } else {
+          JS::Rooted<JS::Value> val(cx);
+          val.setObject(*bytes);
+          localPromise->MaybeResolve(cx, val);
+          // ArrayBuffer takes over ownership.
+          aResult = nullptr;
+        }
+      }
+      break;
+    }
     case CONSUME_FORMDATA: {
       nsCString data;
       data.Adopt(reinterpret_cast<char*>(aResult), aResultLength);
@@ -692,7 +716,7 @@ FetchBodyConsumer<Derived>::Observe(nsISupports* aSubject,
 
 template <class Derived> 
 void
-FetchBodyConsumer<Derived>::Aborted()
+FetchBodyConsumer<Derived>::RunAbortAlgorithm()
 {
   AssertIsOnTargetThread();
   ContinueConsumeBody(NS_ERROR_DOM_ABORT_ERR, 0, nullptr);

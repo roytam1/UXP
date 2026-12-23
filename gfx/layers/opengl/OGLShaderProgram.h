@@ -503,6 +503,10 @@ public:
     return mProfile.mTextureCount;
   }
 
+  // Helper programs for backdrop-filter passes
+  static GLuint CreateBackdropBlurProgram(gl::GLContext* aGL);
+  static GLuint CreateBackdropColorMatrixProgram(gl::GLContext* aGL);
+
 protected:
   RefPtr<GLContext> mGL;
   // the OpenGL id of the program

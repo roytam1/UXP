@@ -785,6 +785,47 @@ AppendMediaExpressionToString(nsAString& aString,
   }
 }
 
+namespace {
+
+// Media features are answered by the presentation itself and never come back
+// unknown; ConditionEval::Unknown only appears for style(), which @media does
+// not define, and resolves to no match.  Only leaves actually visited reach the
+// cache key, which keeps the key honest when the tree short-circuits.
+class MediaConditionEvaluator final : public nsConditionEvaluator
+{
+public:
+  MediaConditionEvaluator(nsPresContext* aPresContext,
+                          nsMediaQueryResultCacheKey* aKey)
+    : mPresContext(aPresContext), mKey(aKey) {}
+
+  ConditionEval EvaluateFeature(const nsMediaExpression& aExpression) override
+  {
+    nsCSSValue actual;
+    nsresult rv =
+      (aExpression.mFeature->mGetter)(mPresContext, aExpression.mFeature,
+                                      actual);
+    if (NS_FAILED(rv)) {
+      return ConditionEval::False;
+    }
+    const bool matches = aExpression.Matches(mPresContext, actual);
+    if (mKey) {
+      mKey->AddExpression(&aExpression, matches);
+    }
+    return matches ? ConditionEval::True : ConditionEval::False;
+  }
+
+  ConditionEval EvaluateStyle(const nsConditionTree&) override
+  {
+    return ConditionEval::Unknown;
+  }
+
+private:
+  nsPresContext* mPresContext;
+  nsMediaQueryResultCacheKey* mKey;
+};
+
+} // anonymous namespace
+
 void
 nsMediaQuery::AppendToString(nsAString& aString) const
 {
@@ -805,13 +846,11 @@ nsMediaQuery::AppendToString(nsAString& aString) const
     aString.Append(nsDependentAtomString(mMediaType));
   }
 
-  for (uint32_t i = 0, i_end = mExpressions.Length(); i < i_end; ++i) {
-    if (i > 0 || !mTypeOmitted)
+  if (mCondition) {
+    if (!mTypeOmitted) {
       aString.AppendLiteral(" and ");
-    aString.Append('(');
-
-    AppendMediaExpressionToString(aString, mExpressions[i]);
-    aString.Append(')');
+    }
+    mCondition->AppendToString(aString);
   }
 }
 
@@ -828,22 +867,24 @@ nsMediaQuery::Matches(nsPresContext* aPresContext,
   if (mHadUnknownExpression)
     return false;
 
-  bool match =
-    mMediaType == aPresContext->Medium() || mMediaType == nsGkAtoms::all;
-  for (uint32_t i = 0, i_end = mExpressions.Length(); match && i < i_end; ++i) {
-    const nsMediaExpression &expr = mExpressions[i];
-    nsCSSValue actual;
-    nsresult rv =
-      (expr.mFeature->mGetter)(aPresContext, expr.mFeature, actual);
-    NS_ENSURE_SUCCESS(rv, false); // any better ideas?
+  // The query as a whole is the media type test conjoined with the condition
+  // tree, so evaluate it in three-valued logic: an unknown condition must not
+  // be flattened to false before mNegated is applied, or "not unknown" would
+  // come out true instead of unknown.
+  ConditionEval eval =
+    (mMediaType == aPresContext->Medium() || mMediaType == nsGkAtoms::all)
+      ? ConditionEval::True : ConditionEval::False;
 
-    match = expr.Matches(aPresContext, actual);
-    if (aKey) {
-      aKey->AddExpression(&expr, match);
-    }
+  if (eval == ConditionEval::True && mCondition) {
+    MediaConditionEvaluator evaluator(aPresContext, aKey);
+    eval = mCondition->Matches(evaluator);
   }
 
-  return match == !mNegated;
+  if (mNegated) {
+    eval = NegateConditionEval(eval);
+  }
+
+  return eval == ConditionEval::True;
 }
 
 NS_INTERFACE_MAP_BEGIN_CYCLE_COLLECTION(nsMediaList)

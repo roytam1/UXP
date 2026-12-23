@@ -973,6 +973,17 @@ HTMLEditor::TypedText(const nsAString& aString,
     return InsertBR(address_of(brNode));
   }
 
+  if (aAction == eTypedBreak) {
+    if (!DispatchBeforeInputEvent(EditorInputType::insertParagraph,
+                                  EmptyString())) {
+      return NS_OK;
+    }
+    // InsertLineBreak() would otherwise dispatch a second beforeinput for
+    // the same keystroke.
+    AutoSuppressBeforeInput suppressBeforeInput(*this);
+    return TextEditor::TypedText(aString, aAction);
+  }
+
   return TextEditor::TypedText(aString, aAction);
 }
 

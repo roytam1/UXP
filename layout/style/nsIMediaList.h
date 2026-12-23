@@ -17,6 +17,8 @@
 #include "nsTArray.h"
 #include "nsIAtom.h"
 #include "nsCSSValue.h"
+#include "nsMediaExpression.h"
+#include "nsConditionTree.h"
 #include "nsWrapperCache.h"
 #include "mozilla/Attributes.h"
 #include "mozilla/ErrorResult.h"
@@ -31,35 +33,6 @@ namespace css {
 class DocumentRule;
 } // namespace css
 } // namespace mozilla
-
-struct nsMediaExpression {
-  enum Range { eMin, eMax, eEqual, eMinExclusive, eMaxExclusive };
-
-  const nsMediaFeature *mFeature;
-  Range mRange;
-  nsCSSValue mValue;
-
-  // aActualValue must be obtained from mFeature->mGetter
-  bool Matches(nsPresContext* aPresContext,
-               const nsCSSValue& aActualValue) const;
-
-  bool operator==(const nsMediaExpression& aOther) const {
-    return mFeature == aOther.mFeature && // pointer equality fine (atom-like)
-           mRange == aOther.mRange &&
-           mValue == aOther.mValue;
-  }
-  bool operator!=(const nsMediaExpression& aOther) const {
-    return !(*this == aOther);
-  }
-};
-
-/**
- * Append aExpression to aString in canonical form, without the parentheses
- * that enclose a condition term.  Shared between @media serialisation, where
- * the caller writes the parentheses, and container condition serialisation.
- */
-void AppendMediaExpressionToString(nsAString& aString,
-                                   const nsMediaExpression& aExpression);
 
 /**
  * An nsMediaQueryResultCacheKey records what feature/value combinations
@@ -217,9 +190,9 @@ private:
     , mTypeOmitted(aOther.mTypeOmitted)
     , mHadUnknownExpression(aOther.mHadUnknownExpression)
     , mMediaType(aOther.mMediaType)
-    , mExpressions(aOther.mExpressions)
+    , mCondition(aOther.mCondition)
   {
-    MOZ_ASSERT(mExpressions.Length() == aOther.mExpressions.Length());
+    MOZ_ASSERT(mCondition == aOther.mCondition);
   }
 
 public:
@@ -234,11 +207,13 @@ public:
                                           mMediaType = aMediaType;
                                         }
 
-  // Return a new nsMediaExpression in the array for the caller to fill
-  // in.  The caller must either fill it in completely, or call
-  // SetHadUnknownExpression on this nsMediaQuery.
-  // Returns null on out-of-memory.
-  nsMediaExpression* NewExpression()    { return mExpressions.AppendElement(); }
+  // The condition is a tree rather than a flat list, so a negated operand, a
+  // parenthesised group or an "or" survives parsing.  Null means the query
+  // tests nothing beyond its media type.
+  void SetCondition(already_AddRefed<nsConditionTree> aCondition) {
+    mCondition = aCondition;
+  }
+  const nsConditionTree* GetCondition() const { return mCondition; }
 
   void AppendToString(nsAString& aString) const;
 
@@ -251,9 +226,6 @@ public:
 
   bool IsNegated() const { return mNegated; }
   bool HadUnknownExpression() const { return mHadUnknownExpression; }
-  const nsTArray<nsMediaExpression>& Expressions() const {
-    return mExpressions;
-  }
 
 private:
   bool mNegated;
@@ -261,7 +233,7 @@ private:
   bool mTypeOmitted; // only needed for serialization
   bool mHadUnknownExpression;
   nsCOMPtr<nsIAtom> mMediaType;
-  nsTArray<nsMediaExpression> mExpressions;
+  RefPtr<nsConditionTree> mCondition;
 };
 
 class nsMediaList final : public nsIDOMMediaList

@@ -153,7 +153,8 @@ nsStyleDisplay::HasFixedPosContainingBlockStyleInternal(
   return IsContainPaint() ||
          HasPerspectiveStyle() ||
          (mWillChangeBitField & NS_STYLE_WILL_CHANGE_FIXPOS_CB) ||
-         aStyleContext->StyleEffects()->HasFilters();
+         aStyleContext->StyleEffects()->HasFilters() ||
+         aStyleContext->StyleEffects()->HasBackdropFilters();
 }
 
 template<class StyleContextLike>

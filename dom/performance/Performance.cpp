@@ -267,19 +267,21 @@ already_AddRefed<PerformanceMark> Performance::Mark(
   ErrorResult& aRv)
 {
   nsCOMPtr<nsIGlobalObject> parent = GetParentObject();
-  if (!parent || parent->IsDying() || !parent->GetGlobalJSObject()) {
-    aRv.Throw(NS_ERROR_DOM_UT_UNAVAILABLE_GLOBAL_OBJECT);
-    return nullptr;
-   }
-
-  GlobalObject global(aCx, parent->GetGlobalJSObject());
-  if (global.Failed()) {
-    aRv.Throw(NS_ERROR_DOM_UT_UNAVAILABLE_GLOBAL_OBJECT);
-    return nullptr;
+  if (!parent) {
+    // A worker global is not our owner once it is gone; recover it from the
+    // context so the mark can still be built.
+    if (const WorkerPrivate* workerPrivate = GetWorkerPrivateFromContext(aCx)) {
+      WorkerGlobalScope* scope = workerPrivate->GlobalScope();
+      if (scope) {
+        parent = static_cast<nsIGlobalObject*>(scope);
+      }
+    }
   }
 
+  // Use the (JSContext*, nsIGlobalObject*) overload: it does not need a live
+  // global JS object, and it copes with a null parent in a worker.
   RefPtr<PerformanceMark> performanceMark =
-    PerformanceMark::Constructor(global, aName, aMarkOptions, aRv);
+    PerformanceMark::Constructor(aCx, parent, aName, aMarkOptions, aRv);
   if (aRv.Failed()) {
     return nullptr;
   }
@@ -489,7 +491,19 @@ Performance::Measure(JSContext* aCx,
                      const Optional<nsAString>& aEndMark,
                      ErrorResult& aRv)
 {
-  if (!GetParentObject()) {
+  // Same rationale as Mark(): a dead global is a no-op, not an error.
+  nsCOMPtr<nsIGlobalObject> parent = GetParentObject();
+  if (!parent) {
+    if (const WorkerPrivate* workerPrivate = GetWorkerPrivateFromContext(aCx)) {
+      WorkerGlobalScope* scope = workerPrivate->GlobalScope();
+      if (scope) {
+        parent = static_cast<nsIGlobalObject*>(scope);
+      }
+    }
+  }
+  // Safe to return null here: this path also throws, so the binding skips the
+  // reflector.
+  if (!parent) {
     aRv.Throw(NS_ERROR_DOM_INVALID_STATE_ERR);
     return nullptr;
   }
@@ -543,7 +557,7 @@ Performance::Measure(JSContext* aCx,
   if (options && !options->mDetail.isNullOrUndefined()) {
     StructuredSerializeOptions serializeOptions;
     JS::Rooted<JS::Value> valueToClone(aCx, options->mDetail);
-    nsContentUtils::StructuredClone(aCx, GetParentObject(), valueToClone,
+    nsContentUtils::StructuredClone(aCx, parent, valueToClone,
                                     serializeOptions, &detail, aRv);
     if (aRv.Failed()) {
       return nullptr;

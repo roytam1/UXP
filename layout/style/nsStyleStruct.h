@@ -3964,7 +3964,12 @@ struct MOZ_NEEDS_MEMMOVABLE_MEMBERS nsStyleEffects
     return !mFilters.IsEmpty();
   }
 
-  nsTArray<nsStyleFilter>  mFilters;   // [reset]
+  bool HasBackdropFilters() const {
+    return !mBackdropFilters.IsEmpty();
+  }
+
+  nsTArray<nsStyleFilter>  mFilters;        // [reset]
+  nsTArray<nsStyleFilter>  mBackdropFilters;// [reset]
   RefPtr<nsCSSShadowArray> mBoxShadow; // [reset] nullptr for 'none'
   nsRect  mClip;                       // [reset] offsets from UL border edge
   float   mOpacity;                    // [reset]

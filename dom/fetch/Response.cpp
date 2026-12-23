@@ -243,8 +243,7 @@ Response::Constructor(const GlobalObject& aGlobal,
                                               readableStream.Obj());
 
       if (JS::ReadableStreamIsDisturbed(readableStreamObj) ||
-          JS::ReadableStreamIsLocked(readableStreamObj) ||
-          !JS::ReadableStreamIsReadable(readableStreamObj)) {
+          JS::ReadableStreamIsLocked(readableStreamObj)) {
         aRv.ThrowTypeError<MSG_FETCH_BODY_CONSUMED_ERROR>();
         return nullptr;
       }

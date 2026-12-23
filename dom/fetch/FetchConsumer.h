@@ -34,7 +34,7 @@ template <class Derived> class FetchBody;
 template <class Derived>
 class FetchBodyConsumer final : public nsIObserver
                               , public nsSupportsWeakReference
-                              , public AbortSignal::Follower
+                              , public AbortFollower
 {
 public:
   NS_DECL_THREADSAFE_ISUPPORTS
@@ -75,8 +75,8 @@ public:
     mConsumeBodyPump = nullptr;
   }
 
-  // Override AbortSignal::Follower::Aborted
-  void Aborted() override;
+  // Override AbortFollower::RunAbortAlgorithm
+  void RunAbortAlgorithm() override;
 
 private:
   FetchBodyConsumer(nsIGlobalObject* aGlobalObject,

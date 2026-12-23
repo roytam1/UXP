@@ -129,6 +129,7 @@ function AwaitDependencies(promises)
 // indicating a failure.
 //
 // On success this returns a resolved binding record: { module, bindingName }
+// The bindingName "*namespace*" stands for the namespace object of |module|.
 //
 // There are two failure cases:
 //
@@ -175,6 +176,10 @@ function ModuleResolveExport(exportName, resolveSet = [])
         if (exportName === e.exportName) {
             let importedModule = CallModuleResolveHook(module, e.moduleRequest,
                                                        MODULE_STATUS_UNINSTANTIATED);
+            if (e.importName === "*") {
+                // |export * as ns from "mod"|
+                return {module: importedModule, bindingName: "*namespace*"};
+            }
             return callFunction(importedModule.resolveExport, importedModule, e.importName,
                                 resolveSet);
         }
@@ -231,9 +236,11 @@ function GetModuleNamespace(module)
     assert(IsModule(module), "GetModuleNamespace called with non-module");
 
     // Steps 2-3
-    assert(module.status !== MODULE_STATUS_UNINSTANTIATED &&
-           module.status !== MODULE_STATUS_EVALUATED_ERROR,
-           "Bad module status in GetModuleNamespace");
+    // Note that the module can have any status here:
+    //  - In a dependency cycle, a module can import a name which is exported by
+    //    |export * as ns| from a module that instantiation has not reached yet.
+    //  - A module whose evaluation threw can be imported again. The importing
+    //    module gets instantiated and rethrows the error when it is evaluated.
 
     // Step 4
     let namespace = module.namespace;
@@ -254,6 +261,22 @@ function GetModuleNamespace(module)
     return namespace;
 }
 
+// Store the namespace object of |module| in the "*namespace*" pseudo-binding of
+// its own environment, so that import bindings and other namespace objects can
+// refer to it like to any other binding.
+function EnsureModuleNamespaceBinding(module)
+{
+    let namespace = GetModuleNamespace(module);
+
+    // Don't use GetModuleEnvironment as the module can still be uninstantiated,
+    // see GetModuleNamespace. Its environment is created with the module.
+    let env = UnsafeGetReservedSlot(module, MODULE_OBJECT_ENVIRONMENT_SLOT);
+    assert(IsModuleEnvironment(env),
+           "Module environment slot contains unexpected value");
+
+    CreateNamespaceBinding(env, "*namespace*", namespace);
+}
+
 // 9.4.6.13 ModuleNamespaceCreate(module, exports)
 function ModuleNamespaceCreate(module, exports)
 {
@@ -267,6 +290,8 @@ function ModuleNamespaceCreate(module, exports)
         let name = exports[i];
         let binding = callFunction(module.resolveExport, module, name);
         assert(IsResolvedBinding(binding), "Failed to resolve binding");
+        if (binding.bindingName === "*namespace*")
+            EnsureModuleNamespaceBinding(binding.module);
         AddModuleNamespaceBinding(ns, name, binding.module, binding.bindingName);
     }
 
@@ -489,6 +514,9 @@ function ModuleDeclarationEnvironmentSetup(module)
                 ThrowResolutionError(module, resolution, "import", imp.importName,
                                      imp.lineNumber, imp.columnNumber);
             }
+
+            if (resolution.bindingName === "*namespace*")
+                EnsureModuleNamespaceBinding(resolution.module);
 
             CreateImportBinding(env, imp.localName, resolution.module, resolution.bindingName);
         }

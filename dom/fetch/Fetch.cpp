@@ -21,9 +21,11 @@
 #include "nsProxyRelease.h"
 
 #include "mozilla/ErrorResult.h"
+#include "mozilla/dom/BindingUtils.h"
 #include "mozilla/dom/BindingDeclarations.h"
 #include "mozilla/dom/BodyUtil.h"
 #include "mozilla/dom/DOMError.h"
+#include "mozilla/dom/DOMException.h"
 #include "mozilla/dom/Exceptions.h"
 #include "mozilla/dom/FetchDriver.h"
 #include "mozilla/dom/File.h"
@@ -54,8 +56,30 @@ namespace dom {
 
 using namespace workers;
 
+// Errors a fetch body stream, synthesising an AbortError when the signal
+// carried no reason.
+static void
+AbortStream(JSContext* aCx, JS::Handle<JSObject*> aStream,
+            const JS::Value& aReasonDetails)
+{
+  if (!aStream || !JS::ReadableStreamIsReadable(aStream)) {
+    return;
+  }
+
+  JS::Rooted<JS::Value> value(aCx, aReasonDetails);
+
+  if (aReasonDetails.isUndefined()) {
+    RefPtr<DOMException> e = DOMException::Create(NS_ERROR_DOM_ABORT_ERR);
+    if (!GetOrCreateDOMReflector(aCx, e, &value)) {
+      return;
+    }
+  }
+
+  JS::ReadableStreamError(aCx, aStream, value);
+}
+
 // This class helps the proxying of AbortSignal changes cross threads.
-class AbortSignalProxy final : public AbortSignal::Follower
+class AbortSignalProxy final : public AbortFollower
 {
   // This is created and released on the main-thread.
   RefPtr<AbortSignal> mSignalMainThread;
@@ -80,13 +104,26 @@ class AbortSignalProxy final : public AbortSignal::Follower
     {
       MOZ_ASSERT(NS_IsMainThread());
       AbortSignal* signal = mProxy->GetOrCreateSignalForMainThread();
-      signal->Abort();
+      signal->SignalAbort(JS::UndefinedHandleValue);
       return NS_OK;
     }
   };
 
 public:
-  NS_INLINE_DECL_THREADSAFE_REFCOUNTING(AbortSignalProxy)
+  NS_INLINE_DECL_THREADSAFE_REFCOUNTING(AbortSignalProxy, override)
+
+  // AbortFollower brings in nsISupports; nothing ever queries this object.
+  NS_IMETHOD
+  QueryInterface(const nsIID& aIID, void** aResult) override
+  {
+    if (aIID.Equals(NS_GET_IID(nsISupports))) {
+      *aResult = static_cast<AbortFollower*>(this);
+      NS_ADDREF_THIS();
+      return NS_OK;
+    }
+    *aResult = nullptr;
+    return NS_NOINTERFACE;
+  }
 
   explicit AbortSignalProxy(AbortSignal* aSignal)
     : mAborted(aSignal->Aborted())
@@ -95,7 +132,7 @@ public:
   }
 
   void
-  Aborted() override
+  RunAbortAlgorithm() override
   {
     RefPtr<AbortSignalProxyRunnable> runnable =
       new AbortSignalProxyRunnable(this);
@@ -107,7 +144,9 @@ public:
   {
     MOZ_ASSERT(NS_IsMainThread());
     if (!mSignalMainThread) {
-      mSignalMainThread = new AbortSignal(mAborted);
+      mSignalMainThread = AbortSignal::Create(
+        nullptr, mAborted ? SignalAborted::Yes : SignalAborted::No,
+        JS::UndefinedHandleValue);
     }
     return mSignalMainThread;
   }
@@ -115,7 +154,8 @@ public:
   AbortSignal*
   GetSignalForTargetThread()
   {
-    return mFollowingSignal;
+    // The signal being followed in the fetch path is always an AbortSignal.
+    return static_cast<AbortSignal*>(mFollowingSignal.get());
   }
 
   void
@@ -195,7 +235,8 @@ public:
   OnResponseAvailableInternal(InternalResponse* aResponse) override;
 
   void
-  OnResponseEnd(FetchDriverObserver::EndReason eReason) override;
+  OnResponseEnd(FetchDriverObserver::EndReason aReason,
+                const JS::Value& aReasonDetails) override;
 
   void
   OnDataAvailable() override;
@@ -244,13 +285,22 @@ public:
     mDocument = aDocument;
   }
 
-  void OnResponseEnd(FetchDriverObserver::EndReason aReason) override
+  void OnResponseEnd(FetchDriverObserver::EndReason aReason,
+                     const JS::Value& aReasonDetails) override
   {
     if (aReason == eAborted) {
-      mPromise->MaybeReject(NS_ERROR_DOM_ABORT_ERR);
+      if (aReasonDetails.isUndefined()) {
+        mPromise->MaybeReject(NS_ERROR_DOM_ABORT_ERR);
+      } else {
+        // MaybeReject(Handle) runs an entry script on the promise's global and
+        // wraps into its compartment, so no cx is needed here.
+        JS::Rooted<JS::Value> reason(RootingCx(), aReasonDetails);
+        mPromise->MaybeReject(reason);
+      }
     }
 
     mFetchObserver = nullptr;
+    mSignal = nullptr;
 
     FlushConsoleReport();
   }
@@ -351,9 +401,24 @@ FetchRequest(nsIGlobalObject* aGlobal, const RequestOrUSVString& aInput,
   RefPtr<AbortSignal> signal = request->GetSignal();
   
   if (signal && signal->Aborted()) {
-    // An already aborted signal should reject immediately.
-    aRv.Throw(NS_ERROR_DOM_ABORT_ERR);
-    return nullptr;
+    // An already aborted signal rejects immediately, and the body stream is
+    // cancelled with the same reason. GetReason materialises the AbortError
+    // once and stores it, so the cancel reason and the rejection are the same
+    // instance.
+    JS::Rooted<JS::Value> reason(cx);
+    signal->GetReason(cx, &reason);
+
+    JS::Rooted<JSObject*> bodyStream(cx, request->ReadableStreamBody());
+    if (bodyStream && JS::ReadableStreamIsReadable(bodyStream)) {
+      JS::Rooted<JSObject*> cancelPromise(
+        cx, JS::ReadableStreamCancel(cx, bodyStream, reason));
+      if (!cancelPromise) {
+        JS_ClearPendingException(cx);
+      }
+    }
+
+    p->MaybeReject(reason);
+    return p.forget();
   }
 
   RefPtr<FetchObserver> observer;
@@ -569,14 +634,17 @@ class WorkerFetchResponseEndRunnable final : public MainThreadWorkerRunnable
                                            , public WorkerFetchResponseEndBase
 {
   FetchDriverObserver::EndReason mReason;
+  JS::Value mReasonDetails;
 
 public:
   WorkerFetchResponseEndRunnable(WorkerPrivate* aWorkerPrivate,
                                  WorkerFetchResolver* aResolver,
-                                 FetchDriverObserver::EndReason aReason)
+                                 FetchDriverObserver::EndReason aReason,
+                                 const JS::Value& aReasonDetails)
     : MainThreadWorkerRunnable(aWorkerPrivate)
     , WorkerFetchResponseEndBase(aResolver)
     , mReason(aReason)
+    , mReasonDetails(aReasonDetails)
   {
   }
 
@@ -585,7 +653,12 @@ public:
   {
     if (mReason == FetchDriverObserver::eAborted) {
       RefPtr<Promise> promise = mResolver->mPromiseProxy->WorkerPromise();
-      promise->MaybeReject(NS_ERROR_DOM_ABORT_ERR);
+      if (mReasonDetails.isUndefined()) {
+        promise->MaybeReject(NS_ERROR_DOM_ABORT_ERR);
+      } else {
+        JS::Rooted<JS::Value> reason(aCx, mReasonDetails);
+        promise->MaybeReject(reason);
+      }
     }
 
     WorkerRunInternal(aWorkerPrivate);
@@ -658,7 +731,8 @@ WorkerFetchResolver::OnDataAvailable()
 }
 
 void
-WorkerFetchResolver::OnResponseEnd(FetchDriverObserver::EndReason aReason)
+WorkerFetchResolver::OnResponseEnd(FetchDriverObserver::EndReason aReason, 
+                                   const JS::Value& aReasonDetails)
 {
   AssertIsOnMainThread();
   MutexAutoLock lock(mPromiseProxy->Lock());
@@ -670,7 +744,7 @@ WorkerFetchResolver::OnResponseEnd(FetchDriverObserver::EndReason aReason)
 
   RefPtr<WorkerFetchResponseEndRunnable> r =
     new WorkerFetchResponseEndRunnable(mPromiseProxy->GetWorkerPrivate(),
-                                       this, aReason);
+                                       this, aReason, aReasonDetails);
 
   if (!r->Dispatch()) {
     RefPtr<WorkerFetchResponseEndControlRunnable> cr =
@@ -818,63 +892,6 @@ ExtractByteStreamFromBody(const fetch::BodyInit& aBodyInit,
   return NS_ERROR_FAILURE;
 }
 
-nsresult
-ExtractByteStreamFromBody(const fetch::ResponseBodyInit& aBodyInit,
-                          nsIInputStream** aStream,
-                          nsCString& aContentTypeWithCharset,
-                          uint64_t& aContentLength)
-{
-  MOZ_ASSERT(aStream);
-  MOZ_ASSERT(!*aStream);
-
-  // ReadableStreams should be handled by
-  // BodyExtractorReadableStream::GetAsStream.
-  MOZ_ASSERT(!aBodyInit.IsReadableStream());
-
-  nsAutoCString charset;
-  aContentTypeWithCharset.SetIsVoid(true);
-
-  if (aBodyInit.IsArrayBuffer()) {
-    BodyExtractor<const ArrayBuffer> body(&aBodyInit.GetAsArrayBuffer());
-    return body.GetAsStream(aStream, &aContentLength, aContentTypeWithCharset,
-                            charset);
-  }
-
-  if (aBodyInit.IsArrayBufferView()) {
-    BodyExtractor<const ArrayBufferView> body(&aBodyInit.GetAsArrayBufferView());
-    return body.GetAsStream(aStream, &aContentLength, aContentTypeWithCharset,
-                            charset);
-  }
-
-  if (aBodyInit.IsBlob()) {
-    BodyExtractor<nsIXHRSendable> body(&aBodyInit.GetAsBlob());
-    return body.GetAsStream(aStream, &aContentLength, aContentTypeWithCharset,
-                            charset);
-  }
-
-  if (aBodyInit.IsFormData()) {
-    BodyExtractor<nsIXHRSendable> body(&aBodyInit.GetAsFormData());
-    return body.GetAsStream(aStream, &aContentLength, aContentTypeWithCharset,
-                            charset);
-  }
-
-  if (aBodyInit.IsUSVString()) {
-    BodyExtractor<const nsAString> body(&aBodyInit.GetAsUSVString());
-    return body.GetAsStream(aStream, &aContentLength, aContentTypeWithCharset,
-                            charset);
-  }
-
-  if (aBodyInit.IsURLSearchParams()) {
-    BodyExtractor<nsIXHRSendable> body(&aBodyInit.GetAsURLSearchParams());
-    return body.GetAsStream(aStream, &aContentLength, aContentTypeWithCharset,
-                            charset);
-  }
-
-  NS_NOTREACHED("Should never reach here");
-  return NS_ERROR_FAILURE;
-}
-
-
 template <class Derived>
 FetchBody<Derived>::FetchBody(nsIGlobalObject* aOwner)
   : mWorkerPrivate(nullptr)
@@ -902,6 +919,7 @@ FetchBody<Response>::FetchBody(nsIGlobalObject* aOwner);
 template <class Derived>
 FetchBody<Derived>::~FetchBody()
 {
+  Unfollow();
 }
 
 template
@@ -929,8 +947,7 @@ FetchBody<Derived>::BodyUsed() const
 
     JS::Rooted<JSObject*> body(cx, mReadableStreamBody);
     if (JS::ReadableStreamIsDisturbed(body) ||
-        JS::ReadableStreamIsLocked(body) ||
-        !JS::ReadableStreamIsReadable(body)) {
+        JS::ReadableStreamIsLocked(body)) {
       return true;
     }
   }
@@ -996,9 +1013,21 @@ already_AddRefed<Promise>
 FetchBody<Derived>::ConsumeBody(JSContext* aCx, FetchConsumeType aType, ErrorResult& aRv)
 {
   RefPtr<AbortSignal> signal = DerivedClass()->GetSignal();
-  if (signal && signal->Aborted()) {
-    aRv.Throw(NS_ERROR_DOM_ABORT_ERR);
-    return nullptr;
+  // Only a Response body is driven by the fetch that produced it; its stream is
+  // already errored, so the abort wins even on a second read. A Request body is
+  // untouched by an abort unless a fetch is reading it, and by then it has been
+  // marked used, so the used check is the one that applies.
+  if (Derived::kIsResponseBody && signal && signal->Aborted()) {
+    JS::Rooted<JS::Value> abortReason(aCx);
+    signal->GetReason(aCx, &abortReason);
+
+    nsCOMPtr<nsIGlobalObject> go = DerivedClass()->GetParentObject();
+    RefPtr<Promise> promise = Promise::Create(go, aRv);
+    if (NS_WARN_IF(aRv.Failed())) {
+      return nullptr;
+    }
+    promise->MaybeReject(abortReason);
+    return promise.forget();
   }
 
   if (BodyUsed()) {
@@ -1013,8 +1042,15 @@ FetchBody<Derived>::ConsumeBody(JSContext* aCx, FetchConsumeType aType, ErrorRes
 
   nsCOMPtr<nsIGlobalObject> global = DerivedClass()->GetParentObject();
 
+  // Only a Response body is torn down by the fetch's signal. A Request body
+  // that is already being read into a pipe runs to completion regardless.
+  RefPtr<AbortSignal> consumerSignal;
+  if (Derived::kIsResponseBody) {
+    consumerSignal = signal;
+  }
+
   RefPtr<Promise> promise =
-    FetchBodyConsumer<Derived>::Create(global, this, signal, aType, aRv);
+    FetchBodyConsumer<Derived>::Create(global, this, consumerSignal, aType, aRv);
   if (NS_WARN_IF(aRv.Failed())) {
     return nullptr;
   }
@@ -1113,6 +1149,11 @@ FetchBody<Derived>::GetBody(JSContext* aCx,
 
   mReadableStreamBody = body;
   aBodyOut.set(mReadableStreamBody);
+
+  RefPtr<AbortSignal> signal = DerivedClass()->GetSignal();
+  if (signal && !signal->Aborted() && !IsFollowing()) {
+    Follow(signal);
+  }
 }
 
 template
@@ -1126,6 +1167,45 @@ void
 FetchBody<Response>::GetBody(JSContext* aCx,
                              JS::MutableHandle<JSObject*> aMessage,
                              ErrorResult& aRv);
+
+template <class Derived>
+void
+FetchBody<Derived>::RunAbortAlgorithm()
+{
+  if (!mReadableStreamBody) {
+    return;
+  }
+
+  // A body that has already been fully read leaves its stream readable but
+  // empty, with the close merely queued. Erroring it there would turn the
+  // reader's next read() into a rejection instead of { done: true }, so let
+  // the reader observe the close instead.
+  nsCOMPtr<nsIInputStream> inputStream;
+  DerivedClass()->GetBody(getter_AddRefs(inputStream));
+  if (inputStream) {
+    uint64_t size = 0;
+    if (inputStream->Available(&size) == NS_BASE_STREAM_CLOSED) {
+      return;
+    }
+  }
+
+  AutoJSAPI jsapi;
+  if (!jsapi.Init(mOwner)) {
+    return;
+  }
+
+  JSContext* cx = jsapi.cx();
+
+  JS::Rooted<JSObject*> body(cx, mReadableStreamBody);
+
+  JS::Rooted<JS::Value> abortReason(cx);
+  AbortSignalImpl* signalImpl = Signal();
+  if (signalImpl) {
+    abortReason.set(signalImpl->RawReason());
+  }
+
+  AbortStream(cx, body, abortReason);
+}
 
 template <class Derived>
 void

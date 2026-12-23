@@ -72,7 +72,7 @@ private:
 
   JS::Heap<JSObject*> mReader;
 
-  UniquePtr<FetchReadableStreamReadDataArray> mBuffer;
+  nsTArray<char> mBuffer;
   uint32_t mBufferRemaining;
   uint32_t mBufferOffset;
 

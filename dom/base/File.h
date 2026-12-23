@@ -14,6 +14,7 @@
 #include "mozilla/StaticPtr.h"
 #include "mozilla/dom/BindingDeclarations.h"
 #include "mozilla/dom/Date.h"
+#include "mozilla/dom/Fetch.h"
 #include "nsCycleCollectionParticipant.h"
 #include "nsCOMPtr.h"
 #include "nsIDOMBlob.h"
@@ -42,6 +43,7 @@ struct FilePropertyBag;
 class BlobImpl;
 class File;
 class OwningArrayBufferOrArrayBufferViewOrBlobOrUSVString;
+class BlobStreamHolder;
 
 class Blob : public nsIDOMBlob
            , public nsIXHRSendable
@@ -144,10 +146,20 @@ public:
                                const nsAString& aContentType,
                                ErrorResult& aRv);
 
+  // Internal helper: builds the ReadableStream, or returns null on failure.
+  JSObject* CreateStream(JSContext* aCx, ErrorResult& aRv);
+
+  // WebIDL
+  void Stream(JSContext* aCx, JS::MutableHandle<JSObject*> aRetVal,
+              ErrorResult& aRv)
+  {
+    aRetVal.set(CreateStream(aCx, aRv));
+  }
+
 protected:
   // File constructor should never be used directly. Use Blob::Create instead.
   Blob(nsISupports* aParent, BlobImpl* aImpl);
-  virtual ~Blob() {};
+  virtual ~Blob();
 
   virtual bool HasFileInterface() const { return false; }
 
@@ -158,6 +170,13 @@ protected:
   RefPtr<BlobImpl> mImpl;
 
 private:
+  friend class BlobStreamHolder;
+
+  void ForgetStream(BlobStreamHolder* aHolder);
+
+  // One entry per live Stream() call; pruned via NullifyStream.
+  nsTArray<RefPtr<BlobStreamHolder>> mStreams;
+
   nsCOMPtr<nsISupports> mParent;
 };
 

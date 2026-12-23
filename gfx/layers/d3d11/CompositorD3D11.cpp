@@ -16,6 +16,12 @@
 #include "mozilla/layers/ImageHost.h"
 #include "mozilla/layers/ContentHost.h"
 #include "mozilla/layers/Effects.h"
+#include "mozilla/layers/LayerManagerComposite.h"
+#include "mozilla/layers/LayersMessages.h"
+#include "FilterSupport.h"
+#include "nsStyleConsts.h"
+#include <algorithm>
+#include <cmath>
 #include "nsWindowsHelpers.h"
 #include "gfxPrefs.h"
 #include "gfxConfig.h"
@@ -74,6 +80,7 @@ struct DeviceAttachmentsD3D11
 
   bool CreateShaders();
   bool InitBlendShaders();
+  bool InitBackdropFilterShaders();
   bool InitSyncObject();
 
   typedef EnumeratedArray<MaskType, MaskType::NumMaskTypes, RefPtr<ID3D11VertexShader>>
@@ -92,6 +99,8 @@ struct DeviceAttachmentsD3D11
   PixelShaderArray mYCbCrShader;
   PixelShaderArray mComponentAlphaShader;
   PixelShaderArray mBlendShader;
+  RefPtr<ID3D11PixelShader> mBackdropBlurShader;
+  RefPtr<ID3D11PixelShader> mBackdropColorMatrixShader;
   RefPtr<ID3D11Buffer> mPSConstantBuffer;
   RefPtr<ID3D11Buffer> mVSConstantBuffer;
   RefPtr<ID3D11RasterizerState> mRasterizerState;
@@ -965,6 +974,235 @@ CompositorD3D11::DrawQuad(const gfx::Rect& aRect,
   }
 }
 
+bool
+CompositorD3D11::EnsureBackdropFilterTargets(const gfx::IntSize& aSize)
+{
+  if (aSize.width <= 0 || aSize.height <= 0) {
+    return false;
+  }
+
+  bool needsAlloc = !mBackdropRTA || !mBackdropRTB ||
+                    aSize.width > mBackdropRTSize.width ||
+                    aSize.height > mBackdropRTSize.height;
+  if (!needsAlloc) {
+    return true;
+  }
+
+  gfx::IntSize newSize(std::max(mBackdropRTSize.width, aSize.width),
+                       std::max(mBackdropRTSize.height, aSize.height));
+
+  RefPtr<CompositingRenderTarget> rtA =
+    CreateRenderTarget(IntRect(IntPoint(0, 0), newSize), INIT_MODE_NONE);
+  RefPtr<CompositingRenderTarget> rtB =
+    CreateRenderTarget(IntRect(IntPoint(0, 0), newSize), INIT_MODE_NONE);
+  if (!rtA || !rtB) {
+    return false;
+  }
+
+  RefPtr<CompositingRenderTargetD3D11> d3dA =
+    static_cast<CompositingRenderTargetD3D11*>(rtA.get());
+  RefPtr<CompositingRenderTargetD3D11> d3dB =
+    static_cast<CompositingRenderTargetD3D11*>(rtB.get());
+  if (!d3dA->mRTView || !d3dB->mRTView ||
+      !d3dA->GetShaderResourceView() || !d3dB->GetShaderResourceView()) {
+    return false;
+  }
+
+  mBackdropRTA = d3dA.forget();
+  mBackdropRTB = d3dB.forget();
+  mBackdropRTSize = newSize;
+  return true;
+}
+
+inline void
+CompositorD3D11::DrawBackdropPass(CompositingRenderTargetD3D11* aSrc,
+                                  CompositingRenderTargetD3D11* aDst,
+                                  int32_t aDstW, int32_t aDstH,
+                                  float aSrcU, float aSrcV)
+{
+  ID3D11ShaderResourceView* nullSRV = nullptr;
+  mContext->PSSetShaderResources(TexSlot::RGB, 1, &nullSRV);
+  ID3D11RenderTargetView* rtv = aDst->mRTView;
+  mContext->OMSetRenderTargets(1, &rtv, nullptr);
+  PrepareViewport(IntSize(aDstW, aDstH));
+
+  D3D11_RECT scissor = { 0, 0, aDstW, aDstH };
+  mContext->RSSetScissorRects(1, &scissor);
+
+  mVSConstants.layerQuad = Rect(0.0f, 0.0f, float(aDstW), float(aDstH));
+  mVSConstants.textureCoords = Rect(0.0f, 0.0f, aSrcU, aSrcV);
+
+  ID3D11ShaderResourceView* srv = aSrc->GetShaderResourceView();
+  mContext->PSSetShaderResources(TexSlot::RGB, 1, &srv);
+
+  if (UpdateConstantBuffers()) {
+    mContext->Draw(4, 0);
+  }
+}
+
+void
+CompositorD3D11::ApplyBackdropFilters(const gfx::Rect& aRect,
+                                      const gfx::IntRect& aClipRect,
+                                      const gfx::Matrix4x4& aTransform,
+                                      const nsTArray<BackdropFilterOp>& aFilters,
+                                      gfx::Float aOpacity,
+                                      Layer* aMaskLayer)
+{
+  if (!mCurrentRT || aFilters.IsEmpty() || mCurrentClip.IsEmpty()) {
+    return;
+  }
+
+  gfx::Matrix4x4 backdropTransform;
+  gfx::IntRect copyRect = ComputeBackdropCopyRect(aRect, aClipRect, aTransform,
+                                                  &backdropTransform);
+  if (copyRect.IsEmpty()) {
+    return;
+  }
+
+  if (!mAttachments->InitBackdropFilterShaders()) {
+    return;
+  }
+
+  gfx::IntSize rtSize = mCurrentRT->GetSize();
+  gfx::IntRect readRect = copyRect.Intersect(gfx::IntRect(0, 0, rtSize.width, rtSize.height));
+  if (readRect.IsEmpty()) {
+    return;
+  }
+
+  if (!EnsureBackdropFilterTargets(readRect.Size())) {
+    return;
+  }
+
+  D3D11_BOX copyBox;
+  copyBox.front = 0;
+  copyBox.back = 1;
+  copyBox.left = readRect.x;
+  copyBox.top = readRect.y;
+  copyBox.right = readRect.XMost();
+  copyBox.bottom = readRect.YMost();
+  mContext->CopySubresourceRegion(mBackdropRTA->GetD3D11Texture(), 0,
+                                  0, 0, 0,
+                                  mCurrentRT->GetD3D11Texture(), 0,
+                                  &copyBox);
+
+  RefPtr<CompositingRenderTargetD3D11> prevRT = mCurrentRT;
+  CompositingRenderTargetD3D11* rtA = mBackdropRTA.get();
+  CompositingRenderTargetD3D11* rtB = mBackdropRTB.get();
+  float texW = float(mBackdropRTSize.width);
+  float texH = float(mBackdropRTSize.height);
+  int32_t curW = readRect.width;
+  int32_t curH = readRect.height;
+
+  Matrix4x4 identity;
+  memcpy(&mVSConstants.layerTransform, &identity._11, 64);
+  mVSConstants.renderTargetOffset[0] = 0;
+  mVSConstants.renderTargetOffset[1] = 0;
+  mPSConstants.layerOpacity[0] = 1.0f;
+
+  mContext->OMSetBlendState(mAttachments->mDisabledBlendState, sBlendFactor, 0xFFFFFFFF);
+  mContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+  mContext->VSSetShader(mAttachments->mVSQuadShader[MaskType::MaskNone], nullptr, 0);
+  SetSamplerForSamplingFilter(SamplingFilter::LINEAR);
+
+  ID3D11ShaderResourceView* nullSRV = nullptr;
+
+  for (uint32_t i = 0; i < aFilters.Length(); ++i) {
+    const BackdropFilterOp& op = aFilters[i];
+    if (op.type() == NS_STYLE_FILTER_BLUR && op.param() > 0.0f) {
+      float sigma = op.param();
+
+      // Iteratively downsample by 2x for large blurs.
+      while (sigma > 4.0f && curW >= 4 && curH >= 4) {
+        int32_t nextW = std::max(1, curW / 2);
+        int32_t nextH = std::max(1, curH / 2);
+        mContext->PSSetShader(mAttachments->mRGBAShader[MaskType::MaskNone], nullptr, 0);
+        mPSConstants.layerOpacity[0] = 1.0f;
+        DrawBackdropPass(rtA, rtB, nextW, nextH, float(curW) / texW, float(curH) / texH);
+        std::swap(rtA, rtB);
+        curW = nextW;
+        curH = nextH;
+        sigma *= 0.5f;
+      }
+
+      int radius = std::min(48, static_cast<int>(std::ceil(sigma * 3.0f)));
+      mContext->PSSetShader(mAttachments->mBackdropBlurShader, nullptr, 0);
+      mPSConstants.yuvColorMatrix[0][0] = (float(curW) - 0.5f) / texW;
+      mPSConstants.yuvColorMatrix[0][1] = (float(curH) - 0.5f) / texH;
+
+      // Horizontal pass: rtA -> rtB
+      mPSConstants.layerColor[0] = 1.0f / texW;
+      mPSConstants.layerColor[1] = 0.0f;
+      mPSConstants.layerColor[2] = sigma;
+      mPSConstants.layerColor[3] = float(radius);
+      DrawBackdropPass(rtA, rtB, curW, curH, float(curW) / texW, float(curH) / texH);
+
+      // Vertical pass: rtB -> rtA
+      mPSConstants.layerColor[0] = 0.0f;
+      mPSConstants.layerColor[1] = 1.0f / texH;
+      mPSConstants.layerColor[2] = sigma;
+      mPSConstants.layerColor[3] = float(radius);
+      DrawBackdropPass(rtB, rtA, curW, curH, float(curW) / texW, float(curH) / texH);
+    } else {
+      gfx::Matrix5x4 m;
+      if (gfx::FilterSupport::ComputeColorMatrixForCSSFilter(
+            op.type(), op.param(), m)) {
+        // Matrix5x4 is row-vector (c * M); HLSL uses row_major mul(M, c),
+        // so store the transpose of the 4x4 portion.
+        mPSConstants.yuvColorMatrix[0][0] = m._11;
+        mPSConstants.yuvColorMatrix[0][1] = m._21;
+        mPSConstants.yuvColorMatrix[0][2] = m._31;
+        mPSConstants.yuvColorMatrix[0][3] = m._41;
+        mPSConstants.yuvColorMatrix[1][0] = m._12;
+        mPSConstants.yuvColorMatrix[1][1] = m._22;
+        mPSConstants.yuvColorMatrix[1][2] = m._32;
+        mPSConstants.yuvColorMatrix[1][3] = m._42;
+        mPSConstants.yuvColorMatrix[2][0] = m._13;
+        mPSConstants.yuvColorMatrix[2][1] = m._23;
+        mPSConstants.yuvColorMatrix[2][2] = m._33;
+        mPSConstants.yuvColorMatrix[2][3] = m._43;
+        mPSConstants.yuvColorMatrix[3][0] = m._14;
+        mPSConstants.yuvColorMatrix[3][1] = m._24;
+        mPSConstants.yuvColorMatrix[3][2] = m._34;
+        mPSConstants.yuvColorMatrix[3][3] = m._44;
+        mPSConstants.layerColor[0] = m._51;
+        mPSConstants.layerColor[1] = m._52;
+        mPSConstants.layerColor[2] = m._53;
+        mPSConstants.layerColor[3] = m._54;
+        mContext->PSSetShader(mAttachments->mBackdropColorMatrixShader, nullptr, 0);
+        DrawBackdropPass(rtA, rtB, curW, curH, float(curW) / texW, float(curH) / texH);
+        std::swap(rtA, rtB);
+      }
+    }
+  }
+
+  mContext->PSSetShaderResources(TexSlot::RGB, 1, &nullSRV);
+  mCurrentRT = nullptr;
+  SetRenderTarget(prevRT);
+
+  bool hasMask = (aMaskLayer != nullptr);
+  if (aOpacity < 1.0f || hasMask) {
+    mContext->OMSetBlendState(mAttachments->mPremulBlendState, sBlendFactor, 0xFFFFFFFF);
+  }
+
+  EffectChain effects;
+  RefPtr<EffectRenderTarget> rtEffect = new EffectRenderTarget(rtA);
+  float uScale = float(curW) / texW;
+  float vScale = float(curH) / texH;
+  rtEffect->mTextureCoords = gfx::Rect(0.0f, 0.0f, uScale, vScale);
+  effects.mPrimaryEffect = rtEffect;
+  LayerManagerComposite::AutoAddMaskEffect autoMaskEffect(aMaskLayer, effects);
+
+  gfx::IntPoint rtOrigin = prevRT->GetOrigin();
+  gfx::IntRect screenReadRect = readRect + rtOrigin;
+  gfx::IntRect clippedCopy = copyRect.Intersect(aClipRect);
+  DrawQuad(gfx::Rect(screenReadRect), clippedCopy, effects, aOpacity,
+           gfx::Matrix4x4(), gfx::Rect(screenReadRect));
+
+  if (aOpacity >= 1.0f && !hasMask) {
+    mContext->OMSetBlendState(mAttachments->mPremulBlendState, sBlendFactor, 0xFFFFFFFF);
+  }
+}
+
 void
 CompositorD3D11::BeginFrame(const nsIntRegion& aInvalidRegion,
                             const IntRect* aClipRectIn,
@@ -1393,6 +1631,18 @@ DeviceAttachmentsD3D11::InitBlendShaders()
     InitPixelShader(sBlendShader, mBlendShader, MaskType::MaskNone);
   }
   return mInitOkay;
+}
+
+bool
+DeviceAttachmentsD3D11::InitBackdropFilterShaders()
+{
+  if (!mBackdropBlurShader) {
+    InitPixelShader(sBackdropBlurShader, getter_AddRefs(mBackdropBlurShader));
+  }
+  if (!mBackdropColorMatrixShader) {
+    InitPixelShader(sBackdropColorMatrixShader, getter_AddRefs(mBackdropColorMatrixShader));
+  }
+  return mInitOkay && mBackdropBlurShader && mBackdropColorMatrixShader;
 }
 
 bool

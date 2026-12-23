@@ -37,6 +37,9 @@
     macro(AsyncGeneratorFunction, AsyncGeneratorFunction, "AsyncGeneratorFunction") \
     macro(AsyncWrapped, AsyncWrapped, "AsyncWrapped") \
     macro(async, async, "async") \
+    macro(abort, abort, "abort") \
+    macro(aborted, aborted, "aborted") \
+    macro(addEventListener, addEventListener, "addEventListener") \
     macro(autoAllocateChunkSize, autoAllocateChunkSize, "autoAllocateChunkSize") \
     macro(await, await, "await") \
     macro(bigint64, bigint64, "bigint64") \
@@ -77,6 +80,7 @@
     macro(columnNumber, columnNumber, "columnNumber") \
     macro(comma, comma, ",") \
     macro(compare, compare, "compare") \
+    macro(conjunction, conjunction, "conjunction") \
     macro(configurable, configurable, "configurable") \
     macro(const, const_, "const") \
     macro(construct, construct, "construct") \
@@ -108,6 +112,7 @@
     macro(delete, delete_, "delete") \
     macro(deleteProperty, deleteProperty, "deleteProperty") \
     macro(displayURL, displayURL, "displayURL") \
+    macro(disjunction, disjunction, "disjunction") \
     macro(do, do_, "do") \
     macro(done, done, "done") \
     macro(dotAll, dotAll, "dotAll") \
@@ -118,6 +123,7 @@
     macro(dotStaticInitializers, dotStaticInitializers, ".staticInitializers") \
     macro(dotStaticFieldKeys, dotStaticFieldKeys, ".staticFieldKeys") \
     macro(each, each, "each") \
+    macro(element, element, "element") \
     macro(elementType, elementType, "elementType") \
     macro(else, else_, "else") \
     macro(empty, empty, "") \
@@ -132,6 +138,7 @@
     macro(era, era, "era") \
     macro(ErrorToStringWithTrailingNewline, ErrorToStringWithTrailingNewline, "ErrorToStringWithTrailingNewline") \
     macro(errors, errors, "errors") \
+    macro(error, error, "error") \
     macro(escape, escape, "escape") \
     macro(eval, eval, "eval") \
     macro(exec, exec, "exec") \
@@ -156,10 +163,12 @@
     macro(Float32x4, Float32x4, "Float32x4") \
     macro(float64, float64, "float64") \
     macro(Float64x2, Float64x2, "Float64x2") \
+    macro(flush, flush, "flush") \
     macro(for, for_, "for") \
     macro(forceInterpreter, forceInterpreter, "forceInterpreter") \
     macro(forEach, forEach, "forEach") \
     macro(format, format, "format") \
+    macro(formatToParts, formatToParts, "formatToParts") \
     macro(fraction, fraction, "fraction") \
     macro(frame, frame, "frame") \
     macro(from, from, "from") \
@@ -205,6 +214,7 @@
     macro(InitializeCollator, InitializeCollator, "InitializeCollator") \
     macro(InitializeDateTimeFormat, InitializeDateTimeFormat, "InitializeDateTimeFormat") \
     macro(InitializeLocale, InitializeLocale, "InitializeLocale") \
+    macro(InitializeListFormat, InitializeListFormat, "InitializeListFormat") \
     macro(InitializeNumberFormat, InitializeNumberFormat, "InitializeNumberFormat") \
     macro(InitializePluralRules, InitializePluralRules, "InitializePluralRules") \
     macro(InitializeRelativeTimeFormat, InitializeRelativeTimeFormat, "InitializeRelativeTimeFormat") \
@@ -241,6 +251,8 @@
     macro(line, line, "line") \
     macro(lineNumber, lineNumber, "lineNumber") \
     macro(literal, literal, "literal") \
+    macro(ListFormat, ListFormat, "ListFormat") \
+    macro(ListFormatFormatGet, ListFormatFormatGet, "Intl_ListFormat_format_get") \
     macro(loc, loc, "loc") \
     macro(Locale, Locale, "Locale") \
     macro(locale, locale, "locale") \
@@ -270,6 +282,7 @@
     macro(name, name, "name") \
     macro(nan, nan, "nan") \
     macro(NaN, NaN, "NaN") \
+    macro(narrow, narrow, "narrow") \
     macro(NegativeInfinity, NegativeInfinity, "-Infinity") \
     macro(new, new_, "new") \
     macro(next, next, "next") \
@@ -317,6 +330,9 @@
     macro(preventExtensions, preventExtensions, "preventExtensions") \
     macro(private, private_, "private") \
     macro(promise, promise, "promise") \
+    macro(preventAbort, preventAbort, "preventAbort") \
+    macro(preventCancel, preventCancel, "preventCancel") \
+    macro(preventClose, preventClose, "preventClose") \
     macro(propertyIsEnumerable, propertyIsEnumerable, "propertyIsEnumerable") \
     macro(protected, protected_, "protected") \
     macro(proto, proto, "__proto__") \
@@ -325,6 +341,8 @@
     macro(public, public_, "public") \
     macro(pull, pull, "pull") \
     macro(raw, raw, "raw") \
+    macro(readable, readable, "readable") \
+    macro(readableType, readableType, "readableType") \
     macro(ReadableByteStreamControllerGetDesiredSize, \
           ReadableByteStreamControllerGetDesiredSize, \
           "ReadableByteStreamControllerGetDesiredSize") \
@@ -370,9 +388,11 @@
           "ReadableStreamDefaultReader_releaseLock") \
     macro(ReadableStreamTee, ReadableStreamTee, "ReadableStreamTee") \
     macro(reason, reason, "reason") \
+    macro(ready, ready, "ready") \
     macro(RegExpFlagsGetter, RegExpFlagsGetter, "RegExpFlagsGetter") \
     macro(RegExpStringIterator, RegExpStringIterator, "RegExp String Iterator") \
     macro(region, region, "region") \
+    macro(removeEventListener, removeEventListener, "removeEventListener") \
     macro(Reify, Reify, "Reify") \
     macro(reject, reject, "reject") \
     macro(rejected, rejected, "rejected") \
@@ -394,12 +414,16 @@
     macro(setPrefix, setPrefix, "set ") \
     macro(setPrototypeOf, setPrototypeOf, "setPrototypeOf") \
     macro(shape, shape, "shape") \
+    macro(shared, shared, "shared") \
+    macro(signal, signal, "signal") \
     macro(size, size, "size") \
     macro(source, source, "source") \
+    macro(space, space, " ") \
     macro(SpeciesConstructor, SpeciesConstructor, "SpeciesConstructor") \
     macro(stack, stack, "stack") \
     macro(star, star, "*") \
     macro(starDefaultStar, starDefaultStar, "*default*") \
+    macro(starNamespaceStar, starNamespaceStar, "*namespace*") \
     macro(StarGeneratorNext, StarGeneratorNext, "StarGeneratorNext") \
     macro(StarGeneratorReturn, StarGeneratorReturn, "StarGeneratorReturn") \
     macro(StarGeneratorThrow, StarGeneratorThrow, "StarGeneratorThrow") \
@@ -418,6 +442,7 @@
     macro(switch, switch_, "switch") \
     macro(Symbol_iterator_fun, Symbol_iterator_fun, "[Symbol.iterator]") \
     macro(target, target, "target") \
+    macro(terminate, terminate, "terminate") \
     macro(test, test, "test") \
     macro(then, then, "then") \
     macro(this, this_, "this") \
@@ -435,6 +460,7 @@
     macro(toSorted, toSorted, "toSorted") \
     macro(toString, toString, "toString") \
     macro(toUTCString, toUTCString, "toUTCString") \
+    macro(transform, transform, "transform") \
     macro(true, true_, "true") \
     macro(try, try_, "try") \
     macro(type, type, "type") \
@@ -450,6 +476,8 @@
     macro(uneval, uneval, "uneval") \
     macro(unicode, unicode, "unicode") \
     macro(unit, unit, "unit") \
+    macro(unitDisplay, unitDisplay, "unitDisplay") \
+    macro(unitLabel, unitLabel, "unitLabel") \
     macro(uninitialized, uninitialized, "uninitialized") \
     macro(unsized, unsized, "unsized") \
     macro(unwatch, unwatch, "unwatch") \
@@ -475,7 +503,9 @@
     macro(weekendStart, weekendStart, "weekendStart") \
     macro(while, while_, "while") \
     macro(with, with, "with") \
+    macro(write, write, "write") \
     macro(writable, writable, "writable") \
+    macro(writableType, writableType, "writableType") \
     macro(year, year, "year") \
     macro(yield, yield, "yield") \
     /* Type names must be contiguous and ordered; see js::TypeName. */ \

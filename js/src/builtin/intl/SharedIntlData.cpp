@@ -462,6 +462,7 @@ js::intl::SharedIntlData::isSupportedLocale(JSContext* cx,
       case SupportedLocaleKind::DateTimeFormat:
       case SupportedLocaleKind::NumberFormat:
       case SupportedLocaleKind::PluralRules:
+      case SupportedLocaleKind::ListFormat:
       case SupportedLocaleKind::RelativeTimeFormat:
         *supported = supportedLocales.has(lookup);
         return true;
