@@ -24,14 +24,16 @@ namespace dom {
 
 class Headers;
 
-class Response final : public nsISupports
-                     , public FetchBody<Response>
+class Response final : public FetchBody<Response>
                      , public nsWrapperCache
 {
   NS_DECL_CYCLE_COLLECTING_ISUPPORTS
   NS_DECL_CYCLE_COLLECTION_SCRIPT_HOLDER_CLASS(Response)
 
 public:
+  // ConsumeBody applies the abort rejection only to Response bodies.
+  static constexpr bool kIsResponseBody = true;
+
   Response(nsIGlobalObject* aGlobal, InternalResponse* aInternalResponse, AbortSignal* aSignal);
 
   Response(const Response& aOther) = delete;

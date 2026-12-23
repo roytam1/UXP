@@ -467,7 +467,7 @@ void
 MediaRule::GetConditions(nsTArray<dom::CSSContainerCondition>& aConditions) const
 {
   aConditions.SetCapacity(mConditions.Length());
-  for (const nsContainerConditionPair& pair : mConditions) {
+  for (const ConditionPair& pair : mConditions) {
     dom::CSSContainerCondition* condition = aConditions.AppendElement();
     nsStyleUtil::AppendEscapedCSSIdent(pair.mName, condition->mName);
     if (pair.mCondition) {
@@ -958,8 +958,8 @@ MediaRule::SetConditionText(const nsAString& aConditionText,
     sheet->AssertHasUniqueInner();
     sheet->WillDirty();
 
-    nsTArray<nsContainerConditionPair> conditions;
-    if (!parser.ParseContainerConditions(aConditionText, &conditions)) {
+    nsTArray<ConditionPair> conditions;
+    if (!parser.ParseContainerQueries(aConditionText, &conditions)) {
       // On a parse error keep the old conditions, as media lists do.
       return;
     }
@@ -970,7 +970,7 @@ MediaRule::SetConditionText(const nsAString& aConditionText,
     // dropped.  Only @container ancestors are collected: an @media or
     // @supports that did not match never reached the cascade, and one that did
     // is filtered there rather than per element.
-    nsContainerConditionSet ancestors;
+    ConditionSet ancestors;
     for (Rule* r = GetParentRule(); r; r = r->GetParentRule()) {
       if (r->GetType() == css::Rule::CONTAINER_RULE) {
         ancestors.AppendElement(
@@ -1044,7 +1044,7 @@ MediaRule::SizeOfIncludingThis(MallocSizeOf aMallocSizeOf) const
   size_t n = aMallocSizeOf(this);
   n += GroupRule::SizeOfExcludingThis(aMallocSizeOf);
   n += mConditions.ShallowSizeOfExcludingThis(aMallocSizeOf);
-  for (const nsContainerConditionPair& pair : mConditions) {
+  for (const ConditionPair& pair : mConditions) {
     if (pair.mCondition) {
       n += pair.mCondition->SizeOfIncludingThis(aMallocSizeOf);
     }

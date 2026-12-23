@@ -13,13 +13,22 @@ if [ "$DEBUG" != "" ] ; then
 fi
 
 makeShaderVS() {
-    fxc -nologo $FXC_FLAGS -Tvs_4_0_level_9_3 $SRC -E$1 -Vn$1 -Fh$tempfile
+    rm -f $tempfile
+    fxc -nologo $FXC_FLAGS -Tvs_4_0_level_9_3 $SRC -E$1 -Vn$1 -Fh$tempfile || exit 1
     echo "ShaderBytes s$1 = { $1, sizeof($1) };" >> $tempfile;
     cat $tempfile >> $DEST
 }
 
 makeShaderPS() {
-    fxc -nologo $FXC_FLAGS -Tps_4_0_level_9_3 $SRC -E$1 -Vn$1 -Fh$tempfile
+    rm -f $tempfile
+    fxc -nologo $FXC_FLAGS -Tps_4_0_level_9_3 $SRC -E$1 -Vn$1 -Fh$tempfile || exit 1
+    echo "ShaderBytes s$1 = { $1, sizeof($1) };" >> $tempfile;
+    cat $tempfile >> $DEST
+}
+
+makeShaderPS40() {
+    rm -f $tempfile
+    fxc -nologo $FXC_FLAGS -Tps_4_0 $SRC -E$1 -Vn$1 -Fh$tempfile || exit 1
     echo "ShaderBytes s$1 = { $1, sizeof($1) };" >> $tempfile;
     cat $tempfile >> $DEST
 }
@@ -46,5 +55,9 @@ makeShaderPS ComponentAlphaShaderMask
 makeShaderVS LayerQuadBlendVS
 makeShaderVS LayerQuadBlendMaskVS
 makeShaderPS BlendShader
+
+# Backdrop-filter shaders (SM 4.0 required for dynamic blur loop; D3D11 min feature level is 10_0)
+makeShaderPS40 BackdropBlurShader
+makeShaderPS40 BackdropColorMatrixShader
 
 rm $tempfile

@@ -23,6 +23,7 @@
 #include "builtin/intl/DateTimeFormat.h"
 #include "builtin/intl/LanguageTag.h"
 #include "builtin/intl/ICUHeader.h"
+#include "builtin/intl/ListFormat.h"
 #include "builtin/intl/Locale.h"
 #include "builtin/intl/NumberFormat.h"
 #include "builtin/intl/PluralRules.h"
@@ -527,6 +528,8 @@ js::intl_BestAvailableLocale(JSContext* cx, unsigned argc, Value* vp)
             kind = SupportedLocaleKind::NumberFormat;
         } else if (StringEqualsAscii(typeStr, "PluralRules")) {
             kind = SupportedLocaleKind::PluralRules;
+        } else if (StringEqualsAscii(typeStr, "ListFormat")) {
+            kind = SupportedLocaleKind::ListFormat;
         } else {
             MOZ_ASSERT(StringEqualsAscii(typeStr, "RelativeTimeFormat"));
             kind = SupportedLocaleKind::RelativeTimeFormat;
@@ -748,6 +751,11 @@ GlobalObject::initIntlObject(JSContext* cx, Handle<GlobalObject*> global)
         return false;
     }
 
+    RootedObject listFormatProto(cx, CreateListFormatPrototype(cx, intl, global));
+    if (!listFormatProto) {
+        return false;
+    }
+
     // The |Intl| object is fully set up now, so define the global property.
     RootedValue intlValue(cx, ObjectValue(*intl));
     if (!DefineProperty(cx, global, cx->names().Intl, intlValue, nullptr, nullptr,
@@ -773,6 +781,7 @@ GlobalObject::initIntlObject(JSContext* cx, Handle<GlobalObject*> global)
     global->setReservedSlot(NUMBER_FORMAT_PROTO, ObjectValue(*numberFormatProto));
     global->setReservedSlot(PLURAL_RULES_PROTO, ObjectValue(*pluralRulesProto));
     global->setReservedSlot(RELATIVE_TIME_FORMAT_PROTO, ObjectValue(*relativeTimeFmtProto));
+    global->setReservedSlot(LIST_FORMAT_PROTO, ObjectValue(*listFormatProto));
 
     // Also cache |Intl| to implement spec language that conditions behavior
     // based on values being equal to "the standard built-in |Intl| object".

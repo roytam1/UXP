@@ -399,6 +399,12 @@ LayerTransactionParent::RecvUpdate(InfallibleTArray<Edit>&& cset,
       }
       layer->SetMixBlendMode((gfx::CompositionOp)common.mixBlendMode());
       layer->SetForceIsolatedGroup(common.forceIsolatedGroup());
+      layer->SetBackdropFilters(common.backdropFilters());
+      if (common.hasBackdropFilterBounds()) {
+        layer->SetBackdropFilterBounds(Some(common.backdropFilterBounds().ToUnknownRect()));
+      } else {
+        layer->SetBackdropFilterBounds(Nothing());
+      }
       if (PLayerParent* maskLayer = common.maskLayerParent()) {
         layer->SetMaskLayer(cast(maskLayer)->AsLayer());
       } else {

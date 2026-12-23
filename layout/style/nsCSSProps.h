@@ -407,6 +407,15 @@ public:
     return (aProperty >= eCSSProperty_COUNT_no_shorthands);
   }
 
+  // Like IsShorthand, but false for the eCSSPropertyExtra_* sentinels, which sit
+  // above eCSSProperty_COUNT.  Those compare as shorthands above but have no
+  // entry in kSubpropertyTable, so anything that walks sub-properties has to use
+  // this instead.
+  static inline bool IsRealShorthand(nsCSSPropertyID aProperty) {
+    return aProperty >= eCSSProperty_COUNT_no_shorthands &&
+           aProperty < eCSSProperty_COUNT;
+  }
+
   // Must be given a longhand property.
   static bool IsInherited(nsCSSPropertyID aProperty);
 

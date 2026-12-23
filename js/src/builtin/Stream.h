@@ -145,6 +145,164 @@ class ReadableStreamBYOBRequest : public NativeObject
     static const Class protoClass_;
 };
 
+class WritableStream : public NativeObject
+{
+  public:
+    bool writable() const;
+    bool closed() const;
+    bool erroring() const;
+    bool errored() const;
+    bool locked() const;
+
+    MOZ_MUST_USE static WritableStream* create(JSContext* cx, HandleValue underlyingSink,
+                                                HandleValue size, HandleValue highWaterMark,
+                                                HandleObject proto = nullptr);
+
+    static bool constructor(JSContext* cx, unsigned argc, Value* vp);
+    static const ClassSpec classSpec_;
+    static const Class class_;
+    static const ClassSpec protoClassSpec_;
+    static const Class protoClass_;
+};
+
+class WritableStreamDefaultWriter : public NativeObject
+{
+  public:
+    static bool constructor(JSContext* cx, unsigned argc, Value* vp);
+    static const ClassSpec classSpec_;
+    static const Class class_;
+    static const ClassSpec protoClassSpec_;
+    static const Class protoClass_;
+};
+
+class WritableStreamDefaultController : public NativeObject
+{
+  public:
+    static bool constructor(JSContext* cx, unsigned argc, Value* vp);
+    static const ClassSpec classSpec_;
+    static const Class class_;
+    static const ClassSpec protoClassSpec_;
+    static const Class protoClass_;
+};
+
+class TransformStreamDefaultController;
+
+class TransformStream : public NativeObject
+{
+  public:
+    enum Slots {
+        Slot_Flags,
+        Slot_Readable,
+        Slot_Writable,
+        Slot_Controller,
+        Slot_BackpressureChangePromise,
+        Slot_StartPromise,
+        SlotCount
+    };
+
+  private:
+    enum Flags {
+        Flag_Backpressure = 1 << 0,
+    };
+
+  public:
+    static TransformStream* create(JSContext* cx, HandleObject proto);
+
+    uint32_t flags() const { return getFixedSlot(Slot_Flags).toInt32(); }
+    void setFlags(uint32_t flags) { setFixedSlot(Slot_Flags, Int32Value(flags)); }
+    bool backpressure() const { return flags() & Flag_Backpressure; }
+    void setBackpressure() { setFlags(flags() | Flag_Backpressure); }
+    void clearBackpressure() { setFlags(flags() & ~Flag_Backpressure); }
+
+    ReadableStream* readable() {
+        return &getFixedSlot(Slot_Readable).toObject().as<ReadableStream>();
+    }
+    WritableStream* writable() {
+        return &getFixedSlot(Slot_Writable).toObject().as<WritableStream>();
+    }
+    TransformStreamDefaultController* controller();
+    PromiseObject* backpressureChangePromise() {
+        return &getFixedSlot(Slot_BackpressureChangePromise).toObject().as<PromiseObject>();
+    }
+    bool hasBackpressureChangePromise() {
+        return !getFixedSlot(Slot_BackpressureChangePromise).isUndefined();
+    }
+    bool hasStartPromise() { return !getFixedSlot(Slot_StartPromise).isUndefined(); }
+    PromiseObject* startPromise() {
+        return &getFixedSlot(Slot_StartPromise).toObject().as<PromiseObject>();
+    }
+    void setStartPromise(HandleValue promise) { setFixedSlot(Slot_StartPromise, promise); }
+    void clearStartPromise() { setFixedSlot(Slot_StartPromise, UndefinedValue()); }
+
+    static bool constructor(JSContext* cx, unsigned argc, Value* vp);
+    static const ClassSpec classSpec_;
+    static const Class class_;
+    static const ClassSpec protoClassSpec_;
+    static const Class protoClass_;
+};
+
+class TransformStreamDefaultController : public NativeObject
+{
+  public:
+    enum Slots {
+        Slot_Stream,
+        Slot_Transformer,
+        Slot_TransformAlgorithm,
+        Slot_FlushAlgorithm,
+        Slot_CancelAlgorithm,
+        Slot_SizeAlgorithm,
+        Slot_PendingChunk,
+        Slot_FinishPromise,
+        SlotCount
+    };
+
+  public:
+    TransformStream* stream() {
+        return &getFixedSlot(Slot_Stream).toObject().as<TransformStream>();
+    }
+    Value transformAlgorithm() const { return getFixedSlot(Slot_TransformAlgorithm); }
+    Value flushAlgorithm() const { return getFixedSlot(Slot_FlushAlgorithm); }
+    Value cancelAlgorithm() const { return getFixedSlot(Slot_CancelAlgorithm); }
+    Value transformer() const { return getFixedSlot(Slot_Transformer); }
+    void setPendingChunk(HandleValue chunk) { setFixedSlot(Slot_PendingChunk, chunk); }
+    Value pendingChunk() const { return getFixedSlot(Slot_PendingChunk); }
+    bool hasFinishPromise() { return !getFixedSlot(Slot_FinishPromise).isUndefined(); }
+    PromiseObject* finishPromise() {
+        return &getFixedSlot(Slot_FinishPromise).toObject().as<PromiseObject>();
+    }
+    void setFinishPromise(HandleValue promise) { setFixedSlot(Slot_FinishPromise, promise); }
+
+    static bool constructor(JSContext* cx, unsigned argc, Value* vp);
+    static const ClassSpec classSpec_;
+    static const Class class_;
+    static const ClassSpec protoClassSpec_;
+    static const Class protoClass_;
+};
+
+class CompressionStream : public NativeObject
+{
+  public:
+    TransformStream* transformStream() const;
+
+    static bool constructor(JSContext* cx, unsigned argc, Value* vp);
+    static const ClassSpec classSpec_;
+    static const Class class_;
+    static const ClassSpec protoClassSpec_;
+    static const Class protoClass_;
+};
+
+class DecompressionStream : public NativeObject
+{
+  public:
+    TransformStream* transformStream() const;
+
+    static bool constructor(JSContext* cx, unsigned argc, Value* vp);
+    static const ClassSpec classSpec_;
+    static const Class class_;
+    static const ClassSpec protoClassSpec_;
+    static const Class protoClass_;
+};
+
 class ByteLengthQueuingStrategy : public NativeObject
 {
   public:

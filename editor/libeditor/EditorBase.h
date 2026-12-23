@@ -7,6 +7,7 @@
 #define mozilla_EditorBase_h
 
 #include "mozilla/Assertions.h"         // for MOZ_ASSERT, etc.
+#include "mozilla/EditorInputType.h"    // for EditorInputType
 #include "mozFlushType.h"               // for mozFlushType enum
 #include "mozilla/OwningNonNull.h"      // for OwningNonNull
 #include "mozilla/SelectionState.h"     // for RangeUpdater, etc.
@@ -215,6 +216,27 @@ public:
   };
 
   /**
+   * Suppresses the nested beforeinput dispatch performed by a callee, for
+   * callers that have already dispatched one for the same user action.
+   */
+  class MOZ_RAII AutoSuppressBeforeInput final
+  {
+  public:
+    explicit AutoSuppressBeforeInput(EditorBase& aEditor)
+      : mEditor(aEditor), mOld(aEditor.mSuppressBeforeInput)
+    {
+      mEditor.mSuppressBeforeInput = true;
+    }
+    ~AutoSuppressBeforeInput()
+    {
+      mEditor.mSuppressBeforeInput = mOld;
+    }
+  private:
+    EditorBase& mEditor;
+    bool mOld;
+  };
+
+  /**
    * The default constructor. This should suffice. the setting of the
    * interfaces is done after the construction of the editor class.
    */
@@ -326,6 +348,15 @@ public:
 protected:
   nsresult DetermineCurrentDirection();
   void FireInputEvent();
+
+  /**
+   * Dispatches a cancelable, composed "beforeinput" event synchronously.
+   *
+   * @return true if the caller should go ahead with the edit, false if a
+   *         listener called preventDefault().
+   */
+  bool DispatchBeforeInputEvent(EditorInputType aInputType,
+                                const nsAString& aData);
 
   /**
    * Create a transaction for setting aAttribute to aValue on aElement.  Never
@@ -1111,6 +1142,11 @@ protected:
   // Whether PostCreate has been called.
   bool mDidPostCreate;
   bool mDispatchInputEvent;
+  // True while a caller that already dispatched beforeinput is running.
+  bool mSuppressBeforeInput;
+  // Action to stamp onto the trailing input event.
+  EditorInputType mPendingInputType;
+  Maybe<nsString> mPendingInputData;
   // True while the instance is handling an edit action.
   bool mIsInEditAction;
   // Whether caret is hidden forcibly.

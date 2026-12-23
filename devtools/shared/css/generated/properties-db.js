@@ -2556,6 +2556,23 @@ exports.CSS_PROPERTIES = {
       "unset"
     ]
   },
+  "-webkit-line-clamp": {
+    "isInherited": false,
+    "subproperties": [
+      "-webkit-line-clamp"
+    ],
+    "supports": [
+      7
+    ],
+    "values": [
+      "inherit",
+      "initial",
+      "none",
+      "revert",
+      "revert-layer",
+      "unset"
+    ]
+  },
   "-webkit-mask": {
     "isInherited": false,
     "subproperties": [
@@ -3307,6 +3324,7 @@ exports.CSS_PROPERTIES = {
       "clip-rule",
       "color",
       "color-adjust",
+      "color-scheme",
       "color-interpolation",
       "color-interpolation-filters",
       "column-count",
@@ -3317,6 +3335,8 @@ exports.CSS_PROPERTIES = {
       "column-rule-width",
       "column-width",
       "contain",
+      "container-type",
+      "container-name",
       "content",
       "-moz-control-character-visibility",
       "counter-increment",
@@ -3328,6 +3348,7 @@ exports.CSS_PROPERTIES = {
       "fill",
       "fill-opacity",
       "fill-rule",
+      "backdrop-filter",
       "filter",
       "flex-basis",
       "flex-direction",
@@ -3381,6 +3402,7 @@ exports.CSS_PROPERTIES = {
       "left",
       "letter-spacing",
       "lighting-color",
+      "-webkit-line-clamp",
       "line-height",
       "list-style-image",
       "list-style-position",
@@ -3709,7 +3731,6 @@ exports.CSS_PROPERTIES = {
       "forwards",
       "full-width",
       "geometricprecision",
-      "grayscale",
       "grid",
       "groove",
       "groupbox",
@@ -3735,6 +3756,7 @@ exports.CSS_PROPERTIES = {
       "inline-end",
       "inline-flex",
       "inline-grid",
+      "inline-size",
       "inline-start",
       "inline-table",
       "inset",
@@ -3749,6 +3771,7 @@ exports.CSS_PROPERTIES = {
       "large",
       "larger",
       "last baseline",
+      "layout",
       "left",
       "lighten",
       "linear",
@@ -3810,6 +3833,7 @@ exports.CSS_PROPERTIES = {
       "over",
       "overlay",
       "padding-box",
+      "paint",
       "painted",
       "pan-x",
       "pan-y",
@@ -3901,6 +3925,7 @@ exports.CSS_PROPERTIES = {
       "sideways-lr",
       "sideways-right",
       "sideways-rl",
+      "size",
       "slice",
       "small",
       "small-caps",
@@ -3929,8 +3954,10 @@ exports.CSS_PROPERTIES = {
       "sticky",
       "stretch",
       "stretch-to-fit",
+      "strict",
       "stroke",
       "stroke-box",
+      "style",
       "sub",
       "subtract",
       "super",
@@ -4334,6 +4361,20 @@ exports.CSS_PROPERTIES = {
     "isInherited": false,
     "subproperties": [
       "aspect-ratio"
+    ],
+    "supports": [],
+    "values": [
+      "inherit",
+      "initial",
+      "revert",
+      "revert-layer",
+      "unset"
+    ]
+  },
+  "backdrop-filter": {
+    "isInherited": false,
+    "subproperties": [
+      "backdrop-filter"
     ],
     "supports": [],
     "values": [
@@ -6245,6 +6286,20 @@ exports.CSS_PROPERTIES = {
       "unset"
     ]
   },
+  "color-scheme": {
+    "isInherited": true,
+    "subproperties": [
+      "color-scheme"
+    ],
+    "supports": [],
+    "values": [
+      "inherit",
+      "initial",
+      "revert",
+      "revert-layer",
+      "unset"
+    ]
+  },
   "column-count": {
     "isInherited": false,
     "subproperties": [
@@ -6444,6 +6499,77 @@ exports.CSS_PROPERTIES = {
       "initial",
       "revert",
       "revert-layer",
+      "unset"
+    ]
+  },
+  "contain": {
+    "isInherited": false,
+    "subproperties": [
+      "contain"
+    ],
+    "supports": [],
+    "values": [
+      "content",
+      "inherit",
+      "initial",
+      "inline-size",
+      "layout",
+      "none",
+      "paint",
+      "revert",
+      "revert-layer",
+      "size",
+      "strict",
+      "style",
+      "unset"
+    ]
+  },
+  "container": {
+    "isInherited": false,
+    "subproperties": [
+      "container-name",
+      "container-type"
+    ],
+    "supports": [],
+    "values": [
+      "inherit",
+      "initial",
+      "inline-size",
+      "normal",
+      "revert",
+      "revert-layer",
+      "size",
+      "unset"
+    ]
+  },
+  "container-name": {
+    "isInherited": false,
+    "subproperties": [
+      "container-name"
+    ],
+    "supports": [],
+    "values": [
+      "inherit",
+      "initial",
+      "revert",
+      "revert-layer",
+      "unset"
+    ]
+  },
+  "container-type": {
+    "isInherited": false,
+    "subproperties": [
+      "container-type"
+    ],
+    "supports": [],
+    "values": [
+      "inherit",
+      "initial",
+      "inline-size",
+      "normal",
+      "revert",
+      "revert-layer",
+      "size",
       "unset"
     ]
   },

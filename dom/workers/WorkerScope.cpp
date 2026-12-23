@@ -388,6 +388,35 @@ WorkerGlobalScope::Dump(const Optional<nsAString>& aString) const
   fflush(stdout);
 }
 
+// https://html.spec.whatwg.org/multipage/webappapis.html#dom-reporterror
+//
+// Workers have no document to attach a console report to, so go through
+// JS_ReportWarning, which funnels into the worker's error reporter.
+void
+WorkerGlobalScope::ReportError(JSContext* aCx, JS::Handle<JS::Value> aError)
+{
+  if (MOZ_UNLIKELY(!aCx)) {
+    return;
+  }
+
+  JS::Rooted<JS::Value> value(aCx, aError);
+  JS::Rooted<JSString*> str(aCx, JS::ToString(aCx, value));
+  if (!str) {
+    JS_ClearPendingException(aCx);
+    JS_ReportWarningUTF8(aCx, "Error: <unstringifiable value>");
+    return;
+  }
+
+  JS::UniqueChars utf8(JS_EncodeStringToUTF8(aCx, str));
+  if (!utf8) {
+    JS_ClearPendingException(aCx);
+    JS_ReportWarningUTF8(aCx, "Error: <unstringifiable value>");
+    return;
+  }
+
+  JS_ReportWarningUTF8(aCx, "%s", utf8.get());
+}
+
 Performance*
 WorkerGlobalScope::GetPerformance()
 {

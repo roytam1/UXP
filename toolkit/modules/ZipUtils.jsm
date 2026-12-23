@@ -120,6 +120,9 @@ this.ZipUtils = {
       function getTargetPath(basePath, entry) {
         // Validate path components
         let parts = entry.split("/");
+        if (!parts[parts.length - 1]) {
+          parts.pop();
+        }
         for (let part of parts) {
           // Reject empty parts, '.', and '..' to prevent directory traversal
           if (!part || part === "." || part === "..") {
@@ -135,8 +138,9 @@ this.ZipUtils = {
         // Verify the resolved path is within the target directory
         // Add path separator to avoid prefix matching issues
         let baseDirPath = normalizedBase;
-        if (!baseDirPath.endsWith(OS.Path.sep)) {
-          baseDirPath += OS.Path.sep;
+        let seperator = Services.appinfo.OS === "WINNT" ? "\\" : "/";
+        if (!baseDirPath.endsWith(seperator)) {
+          baseDirPath += seperator;
         }
         
         if (!normalizedPath.startsWith(baseDirPath) && normalizedPath !== normalizedBase) {
@@ -204,6 +208,9 @@ this.ZipUtils = {
       
       // Validate path components
       let parts = entry.split("/");
+      if (!parts[parts.length - 1]) {
+        parts.pop();
+      }
       for (let part of parts) {
         // Reject empty parts, '.', and '..' to prevent directory traversal
         if (!part || part === "." || part === "..") {

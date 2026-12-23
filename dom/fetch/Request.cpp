@@ -17,6 +17,8 @@
 #include "mozilla/dom/URL.h"
 #include "mozilla/Unused.h"
 
+#include "FetchStreamReader.h"
+
 #include "WorkerPrivate.h"
 #include "WorkerRunnable.h"
 #include "WorkerScope.h"
@@ -35,6 +37,7 @@ NS_IMPL_CYCLE_COLLECTION_UNLINK_BEGIN(Request)
   NS_IMPL_CYCLE_COLLECTION_UNLINK(mOwner)
   NS_IMPL_CYCLE_COLLECTION_UNLINK(mHeaders)
   NS_IMPL_CYCLE_COLLECTION_UNLINK(mSignal)
+  NS_IMPL_CYCLE_COLLECTION_UNLINK(mFetchStreamReader)
   NS_IMPL_CYCLE_COLLECTION_UNLINK_PRESERVED_WRAPPER
 NS_IMPL_CYCLE_COLLECTION_UNLINK_END
 
@@ -42,6 +45,7 @@ NS_IMPL_CYCLE_COLLECTION_TRAVERSE_BEGIN(Request)
   NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mOwner)
   NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mHeaders)
   NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mSignal)
+  NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mFetchStreamReader)
 NS_IMPL_CYCLE_COLLECTION_TRAVERSE_END
 
 NS_IMPL_CYCLE_COLLECTION_TRACE_BEGIN(Request)
@@ -58,7 +62,6 @@ NS_INTERFACE_MAP_END
 Request::Request(nsIGlobalObject* aOwner, InternalRequest* aRequest, AbortSignal* aSignal)
   : FetchBody<Request>(aOwner)
   , mRequest(aRequest)
-  , mSignal(aSignal)
 {
   MOZ_ASSERT(aRequest->Headers()->Guard() == HeadersGuardEnum::Immutable ||
              aRequest->Headers()->Guard() == HeadersGuardEnum::Request ||
@@ -66,6 +69,12 @@ Request::Request(nsIGlobalObject* aOwner, InternalRequest* aRequest, AbortSignal
   SetMimeType();
   
   // aSignal can be null.
+  if (aSignal) {
+    // If we don't have a signal as argument, we will create it when required
+    // by content, otherwise the Request's signal must follow what has been
+    // passed.
+    mSignal = AbortSignal::CreateFollowing(aOwner, aSignal);
+  }
 }
 
 Request::~Request()
@@ -308,6 +317,8 @@ Request::Constructor(const GlobalObject& aGlobal,
   nsCOMPtr<nsIGlobalObject> global = do_QueryInterface(aGlobal.GetAsSupports());
   
   RefPtr<AbortSignal> signal;
+  JS::Rooted<JSObject*> readableStreamBody(aGlobal.Context());
+  RefPtr<FetchStreamReader> streamReader;
 
   if (aInput.IsRequest()) {
     RefPtr<Request> inputReq = &aInput.GetAsRequest();
@@ -581,12 +592,36 @@ Request::Constructor(const GlobalObject& aGlobal,
       nsCOMPtr<nsIInputStream> stream;
       nsAutoCString contentTypeWithCharset;
       uint64_t contentLengthUnused;
-      aRv = ExtractByteStreamFromBody(bodyInit,
-                                      getter_AddRefs(stream),
-                                      contentTypeWithCharset,
-                                      contentLengthUnused);
-      if (NS_WARN_IF(aRv.Failed())) {
-        return nullptr;
+
+      if (bodyInit.IsReadableStream()) {
+        const ReadableStream& readableStream = bodyInit.GetAsReadableStream();
+        JS::Rooted<JSObject*> readableStreamObj(aGlobal.Context(),
+                                                readableStream.Obj());
+
+        if (JS::ReadableStreamIsDisturbed(readableStreamObj) ||
+            JS::ReadableStreamIsLocked(readableStreamObj)) {
+          aRv.ThrowTypeError<MSG_FETCH_BODY_CONSUMED_ERROR>();
+          return nullptr;
+        }
+
+        // Retain the source stream: fetch() needs the stream itself, not just
+        // the pipe, to cancel it when the signal is already aborted.
+        readableStreamBody = readableStreamObj;
+
+        aRv = FetchStreamReader::Create(aGlobal.Context(), global,
+                                        getter_AddRefs(streamReader),
+                                        getter_AddRefs(stream));
+        if (NS_WARN_IF(aRv.Failed())) {
+          return nullptr;
+        }
+      } else {
+        aRv = ExtractByteStreamFromBody(bodyInit,
+                                        getter_AddRefs(stream),
+                                        contentTypeWithCharset,
+                                        contentLengthUnused);
+        if (NS_WARN_IF(aRv.Failed())) {
+          return nullptr;
+        }
       }
 
       temporaryBody = stream;
@@ -608,6 +643,11 @@ Request::Constructor(const GlobalObject& aGlobal,
 
   RefPtr<Request> domRequest = new Request(global, request, signal);
   domRequest->SetMimeType();
+
+  if (readableStreamBody) {
+    domRequest->SetReadableStreamBody(readableStreamBody);
+    domRequest->mFetchStreamReader = streamReader;
+  }
 
   if (aInput.IsRequest()) {
     RefPtr<Request> inputReq = &aInput.GetAsRequest();
@@ -656,7 +696,8 @@ AbortSignal*
 Request::GetOrCreateSignal()
 {
   if (!mSignal) {
-    mSignal = new AbortSignal(false);
+    mSignal = AbortSignal::Create(mOwner, SignalAborted::No,
+                                  JS::UndefinedHandleValue);
   }
 
   return mSignal;

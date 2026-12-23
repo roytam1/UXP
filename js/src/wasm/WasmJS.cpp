@@ -26,6 +26,7 @@
 #include "builtin/Promise.h"
 #include "jit/JitOptions.h"
 #include "vm/Interpreter.h"
+#include "vm/SharedArrayObject.h"
 #include "vm/String.h"
 #include "wasm/WasmCompile.h"
 #include "wasm/WasmInstance.h"
@@ -1154,8 +1155,28 @@ WasmMemoryObject::construct(JSContext* cx, unsigned argc, Value* vp)
     if (limits.maximum)
         limits.maximum = Some(*limits.maximum * PageSize);
 
-    RootedArrayBufferObject buffer(cx,
-        ArrayBufferObject::createForWasm(cx, limits.initial, limits.maximum));
+    RootedValue sharedVal(cx);
+    if (!GetProperty(cx, obj, obj, cx->names().shared, &sharedVal))
+        return false;
+    bool shared = ToBoolean(sharedVal);
+    if (shared && !cx->compartment()->creationOptions().getSharedMemoryAndAtomicsEnabled()) {
+        JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr, JSMSG_WASM_BAD_DESC_ARG, "memory");
+        return false;
+    }
+    if (shared && !limits.maximum) {
+        JS_ReportErrorNumberASCII(cx, GetErrorMessage, nullptr, JSMSG_WASM_NO_MAX_IF_SHARED);
+        return false;
+    }
+
+    Rooted<ArrayBufferObjectMaybeShared*> buffer(cx);
+    if (shared) {
+        // Growable so memory.grow() works: the mapping is allocated at the
+        // maximum up front and growTo() only bumps a length, so the data
+        // pointer never moves.
+        buffer = SharedArrayBufferObject::New(cx, limits.initial, *limits.maximum, true);
+    } else {
+        buffer = ArrayBufferObject::createForWasm(cx, limits.initial, limits.maximum);
+    }
     if (!buffer)
         return false;
 
@@ -1295,6 +1316,19 @@ WasmMemoryObject::addMovingGrowObserver(JSContext* cx, WasmInstanceObject* insta
 /* static */ uint32_t
 WasmMemoryObject::grow(HandleWasmMemoryObject memory, uint32_t delta, JSContext* cx)
 {
+    if (memory->buffer().is<SharedArrayBufferObject>()) {
+        Rooted<SharedArrayBufferObject*> buf(cx, &memory->buffer().as<SharedArrayBufferObject>());
+        MOZ_ASSERT(buf->byteLength() % PageSize == 0);
+        uint32_t oldNumPages = buf->byteLength() / PageSize;
+        CheckedInt<uint32_t> newSize = oldNumPages;
+        newSize += delta;
+        newSize *= PageSize;
+        if (!newSize.isValid() || newSize.value() > buf->maxByteLength())
+            return -1;
+        if (!buf->growTo(newSize.value()))
+            return -1;
+        return oldNumPages;
+    }
     RootedArrayBufferObject oldBuf(cx, &memory->buffer().as<ArrayBufferObject>());
 
     MOZ_ASSERT(oldBuf->byteLength() % PageSize == 0);

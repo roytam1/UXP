@@ -241,6 +241,10 @@ EVENT(fullscreenerror,
       eFullscreenError,
       EventNameType_HTML,
       eBasicEventClass)
+EVENT(beforeinput,
+      eBeforeInput,
+      EventNameType_HTMLXUL,
+      eEditorInputEventClass)
 EVENT(input,
       eEditorInput,
       EventNameType_HTMLXUL,

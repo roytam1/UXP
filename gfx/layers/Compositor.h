@@ -120,6 +120,8 @@ class DataSourceSurface;
 
 namespace layers {
 
+class BackdropFilterOp;
+
 struct Effect;
 struct EffectChain;
 class Image;
@@ -363,6 +365,22 @@ public:
   {
     MOZ_CRASH("Compositor::DrawTriangle is not implemented for the current platform!");
   }
+
+  virtual void ApplyBackdropFilters(const gfx::Rect& aRect,
+                                    const gfx::IntRect& aClipRect,
+                                    const gfx::Matrix4x4& aTransform,
+                                    const nsTArray<BackdropFilterOp>& aFilters,
+                                    gfx::Float aOpacity,
+                                    Layer* aMaskLayer = nullptr) {}
+
+  static void ApplyBackdropFiltersToDrawTarget(
+    gfx::DrawTarget* aDestDT,
+    gfx::SourceSurface* aBackdropSnapshot,
+    const gfx::IntRect& aCopyRect,
+    const nsTArray<BackdropFilterOp>& aFilters,
+    gfx::Float aOpacity,
+    gfx::SourceSurface* aMaskSurface = nullptr,
+    const gfx::Matrix& aMaskTransform = gfx::Matrix());
 
   /**
    * Draw an unfilled solid color rect. Typically used for debugging overlays.

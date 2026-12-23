@@ -2544,6 +2544,7 @@ pref("layout.css.transition-long-names.enabled", true);
 
 // Is support for CSS Filters enabled?
 pref("layout.css.filters.enabled", true);
+pref("layout.css.backdrop-filter.enabled", true);
 
 // Is support for scrollbar-width property enabled?
 pref("layout.css.scrollbar-width.enabled", true);

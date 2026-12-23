@@ -99,6 +99,14 @@ public:
                         const gfx::Matrix4x4& aTransform,
                         const gfx::Rect& aVisibleRect) override;
 
+  virtual void ApplyBackdropFilters(
+    const gfx::Rect& aRect,
+    const gfx::IntRect& aClipRect,
+    const gfx::Matrix4x4& aTransform,
+    const nsTArray<BackdropFilterOp>& aFilters,
+    gfx::Float aOpacity,
+    Layer* aMaskLayer = nullptr) override;
+
   /**
    * Start a new frame. If aClipRectIn is null, sets *aClipRectOut to the
    * screen dimensions. 
@@ -172,12 +180,20 @@ private:
   bool CopyBackdrop(const gfx::IntRect& aRect,
                     RefPtr<ID3D11Texture2D>* aOutTexture,
                     RefPtr<ID3D11ShaderResourceView>* aOutView);
+  bool EnsureBackdropFilterTargets(const gfx::IntSize& aSize);
+  inline void DrawBackdropPass(CompositingRenderTargetD3D11* aSrc,
+                               CompositingRenderTargetD3D11* aDst,
+                               int32_t aDstW, int32_t aDstH,
+                               float aSrcU, float aSrcV);
 
   RefPtr<ID3D11DeviceContext> mContext;
   RefPtr<ID3D11Device> mDevice;
   RefPtr<IDXGISwapChain> mSwapChain;
   RefPtr<CompositingRenderTargetD3D11> mDefaultRT;
   RefPtr<CompositingRenderTargetD3D11> mCurrentRT;
+  RefPtr<CompositingRenderTargetD3D11> mBackdropRTA;
+  RefPtr<CompositingRenderTargetD3D11> mBackdropRTB;
+  gfx::IntSize mBackdropRTSize;
 
   RefPtr<ID3D11Query> mQuery;
 

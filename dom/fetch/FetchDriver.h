@@ -56,7 +56,7 @@ public:
     eByNetworking,
   };
 
-  virtual void OnResponseEnd(EndReason aReason)
+  virtual void OnResponseEnd(EndReason aReason, const JS::Value& aReasonDetails)
   { };
 
   nsIConsoleReportCollector* GetReporter() const
@@ -83,7 +83,7 @@ class FetchDriver final : public nsIStreamListener,
                           public nsIChannelEventSink,
                           public nsIInterfaceRequestor,
                           public nsIThreadRetargetableStreamListener,
-                          public AbortSignal::Follower
+                          public AbortFollower
 {
 public:
   NS_DECL_ISUPPORTS
@@ -110,10 +110,10 @@ public:
     mWorkerScript = aWorkerScirpt;
   }
 
-  // AbortSignal::Follower
+  // AbortFollower
 
   void
-  Aborted() override;
+  RunAbortAlgorithm() override;
 
 private:
   nsCOMPtr<nsIPrincipal> mPrincipal;
@@ -139,6 +139,7 @@ private:
   ~FetchDriver();
 
   nsresult HttpFetch();
+  void FetchDriverAbortActions(AbortSignalImpl* aSignalImpl);
   // Returns the filtered response sent to the observer.
   already_AddRefed<InternalResponse>
   BeginAndGetFilteredResponse(InternalResponse* aResponse,

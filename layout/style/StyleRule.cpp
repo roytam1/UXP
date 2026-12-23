@@ -23,7 +23,7 @@
 #include "nsDOMCSSDeclaration.h"
 #include "nsNameSpaceManager.h"
 #include "nsXMLNameSpaceMap.h"
-#include "nsContainerCondition.h"
+#include "nsConditionTree.h"
 #include "nsCSSParser.h"
 #include "nsCSSRuleUtils.h"
 #include "nsCSSPseudoClasses.h"
@@ -1403,7 +1403,7 @@ StyleRule::SetDeclaration(Declaration* aDecl)
 }
 
 void
-StyleRule::SetContainerConditions(const nsContainerConditionSet& aConditions)
+StyleRule::SetContainerConditions(const ConditionSet& aConditions)
 {
   mContainerConditions = aConditions;
 }
@@ -1531,9 +1531,9 @@ StyleRule::SizeOfIncludingThis(mozilla::MallocSizeOf aMallocSizeOf) const
   n += mSelector ? mSelector->SizeOfIncludingThis(aMallocSizeOf) : 0;
   n += mDeclaration ? mDeclaration->SizeOfIncludingThis(aMallocSizeOf) : 0;
   n += mContainerConditions.ShallowSizeOfExcludingThis(aMallocSizeOf);
-  for (const nsContainerConditionGroup& group : mContainerConditions) {
+  for (const ConditionGroup& group : mContainerConditions) {
     n += group.ShallowSizeOfExcludingThis(aMallocSizeOf);
-    for (const nsContainerConditionPair& pair : group) {
+    for (const ConditionPair& pair : group) {
       if (pair.mCondition) {
         n += pair.mCondition->SizeOfIncludingThis(aMallocSizeOf);
       }

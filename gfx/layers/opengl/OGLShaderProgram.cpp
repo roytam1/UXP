@@ -966,5 +966,121 @@ ShaderProgramOGL::SetYUVColorSpace(YUVColorSpace aYUVColorSpace, ColorRange aCol
   SetMatrixUniform(KnownUniform::YuvColorMatrix, yuvToRgb);
 }
 
+static GLuint
+CompileAndLinkBackdropProgram(gl::GLContext* aGL,
+                              const std::string& aVS,
+                              const std::string& aFS)
+{
+  const char* vsSrc = aVS.c_str();
+  const char* fsSrc = aFS.c_str();
+  GLuint vs = aGL->fCreateShader(LOCAL_GL_VERTEX_SHADER);
+  aGL->fShaderSource(vs, 1, &vsSrc, nullptr);
+  aGL->fCompileShader(vs);
+  GLint vsStatus = 0;
+  aGL->fGetShaderiv(vs, LOCAL_GL_COMPILE_STATUS, &vsStatus);
+
+  GLuint fs = aGL->fCreateShader(LOCAL_GL_FRAGMENT_SHADER);
+  aGL->fShaderSource(fs, 1, &fsSrc, nullptr);
+  aGL->fCompileShader(fs);
+  GLint fsStatus = 0;
+  aGL->fGetShaderiv(fs, LOCAL_GL_COMPILE_STATUS, &fsStatus);
+
+  if (!vsStatus || !fsStatus) {
+    aGL->fDeleteShader(vs);
+    aGL->fDeleteShader(fs);
+    return 0;
+  }
+
+  GLuint prog = aGL->fCreateProgram();
+  aGL->fAttachShader(prog, vs);
+  aGL->fAttachShader(prog, fs);
+  aGL->fBindAttribLocation(prog, 0, "aPos");
+  aGL->fLinkProgram(prog);
+  aGL->fDeleteShader(vs);
+  aGL->fDeleteShader(fs);
+
+  GLint linkStatus = 0;
+  aGL->fGetProgramiv(prog, LOCAL_GL_LINK_STATUS, &linkStatus);
+  if (!linkStatus) {
+    aGL->fDeleteProgram(prog);
+    return 0;
+  }
+  return prog;
+}
+
+static std::string
+BuildBackdropVertexShader()
+{
+  std::ostringstream vs;
+  vs << "attribute vec2 aPos;" << endl;
+  vs << "uniform vec2 uUvScale;" << endl;
+  vs << "varying vec2 vTexCoord;" << endl;
+  vs << "void main() {" << endl;
+  vs << "  vTexCoord = (aPos * 0.5 + 0.5) * uUvScale;" << endl;
+  vs << "  gl_Position = vec4(aPos, 0.0, 1.0);" << endl;
+  vs << "}" << endl;
+  return vs.str();
+}
+
+/* static */ GLuint
+ShaderProgramOGL::CreateBackdropBlurProgram(gl::GLContext* aGL)
+{
+  std::ostringstream fs;
+  fs << "#ifdef GL_ES" << endl;
+  fs << "precision mediump float;" << endl;
+  fs << "#endif" << endl;
+  fs << "uniform sampler2D uTexture;" << endl;
+  fs << "uniform vec2 uDirection;" << endl;
+  fs << "uniform vec2 uUvMax;" << endl;
+  fs << "uniform float uSigma;" << endl;
+  fs << "uniform int uRadius;" << endl;
+  fs << "varying vec2 vTexCoord;" << endl;
+  fs << "void main() {" << endl;
+  fs << "  if (uSigma <= 0.0 || uRadius <= 0) {" << endl;
+  fs << "    gl_FragColor = texture2D(uTexture, vTexCoord);" << endl;
+  fs << "    return;" << endl;
+  fs << "  }" << endl;
+  fs << "  float invTwoSigmaSq = -0.5 / (uSigma * uSigma);" << endl;
+  fs << "  vec4 sum = texture2D(uTexture, vTexCoord);" << endl;
+  fs << "  float weightSum = 1.0;" << endl;
+  fs << "  for (int i = 1; i <= 48; ++i) {" << endl;
+  fs << "    if (i > uRadius) {" << endl;
+  fs << "      break;" << endl;
+  fs << "    }" << endl;
+  fs << "    float fi = float(i);" << endl;
+  fs << "    float w = exp(fi * fi * invTwoSigmaSq);" << endl;
+  fs << "    vec2 off = uDirection * fi;" << endl;
+  fs << "    sum += texture2D(uTexture, clamp(vTexCoord + off, vec2(0.0), uUvMax)) * w;" << endl;
+  fs << "    sum += texture2D(uTexture, clamp(vTexCoord - off, vec2(0.0), uUvMax)) * w;" << endl;
+  fs << "    weightSum += 2.0 * w;" << endl;
+  fs << "  }" << endl;
+  fs << "  gl_FragColor = sum / weightSum;" << endl;
+  fs << "}" << endl;
+  return CompileAndLinkBackdropProgram(aGL, BuildBackdropVertexShader(), fs.str());
+}
+
+/* static */ GLuint
+ShaderProgramOGL::CreateBackdropColorMatrixProgram(gl::GLContext* aGL)
+{
+  std::ostringstream fs;
+  fs << "#ifdef GL_ES" << endl;
+  fs << "precision mediump float;" << endl;
+  fs << "#endif" << endl;
+  fs << "uniform sampler2D uTexture;" << endl;
+  fs << "uniform mat4 uColorMatrix;" << endl;
+  fs << "uniform vec4 uColorOffset;" << endl;
+  fs << "varying vec2 vTexCoord;" << endl;
+  fs << "void main() {" << endl;
+  fs << "  vec4 c = texture2D(uTexture, vTexCoord);" << endl;
+  fs << "  if (c.a > 0.0) {" << endl;
+  fs << "    c.rgb /= c.a;" << endl;
+  fs << "  }" << endl;
+  fs << "  vec4 res = clamp(uColorMatrix * c + uColorOffset, 0.0, 1.0);" << endl;
+  fs << "  res.rgb *= res.a;" << endl;
+  fs << "  gl_FragColor = res;" << endl;
+  fs << "}" << endl;
+  return CompileAndLinkBackdropProgram(aGL, BuildBackdropVertexShader(), fs.str());
+}
+
 } // namespace layers
 } // namespace mozilla

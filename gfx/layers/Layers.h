@@ -74,6 +74,7 @@ class OverfillCallback;
 namespace layers {
 
 class Animation;
+class BackdropFilterOp;
 class AnimationData;
 class AsyncCanvasRenderer;
 class AsyncPanZoomController;
@@ -941,6 +942,24 @@ public:
   bool GetForceIsolatedGroup() const
   {
     return mForceIsolatedGroup;
+  }
+
+  void SetBackdropFilters(const nsTArray<BackdropFilterOp>& aFilters);
+  const nsTArray<BackdropFilterOp>& GetBackdropFilters() const;
+  bool HasBackdropFilters() const;
+
+  void SetBackdropFilterBounds(const Maybe<gfx::Rect>& aBounds)
+  {
+    if (mBackdropFilterBounds != aBounds) {
+      MOZ_LAYERS_LOG_IF_SHADOWABLE(this, ("Layer::Mutated(%p) BackdropFilterBounds", this));
+      mBackdropFilterBounds = aBounds;
+      Mutated();
+    }
+  }
+
+  const Maybe<gfx::Rect>& GetBackdropFilterBounds() const
+  {
+    return mBackdropFilterBounds;
   }
 
   /**
@@ -1820,6 +1839,8 @@ protected:
   float mOpacity;
   gfx::CompositionOp mMixBlendMode;
   bool mForceIsolatedGroup;
+  nsTArray<BackdropFilterOp> mBackdropFilters;
+  Maybe<gfx::Rect> mBackdropFilterBounds;
   Maybe<ParentLayerIntRect> mClipRect;
   Maybe<LayerClip> mScrolledClip;
   gfx::IntRect mTileSourceRect;
