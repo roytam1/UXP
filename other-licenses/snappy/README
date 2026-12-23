@@ -3,6 +3,11 @@ See src/README for the README that ships with snappy.
 Mozilla does not modify the actual snappy source with the exception of the
 'snappy-stubs-public.h' header. We have replaced its build system with our own.
 
+There is one local change, which can be dropped when upgrading to 1.1.9 or newer:
+  - 'src/snappy-stubs-internal.h' only has the memcpy() versions of the
+    UNALIGNED_LOAD and UNALIGNED_STORE functions. This is upstream commit
+    041c608086, 'Remove platform-dependent code for unaligned loads/stores'.
+
 Snappy comes from:
   http://code.google.com/p/snappy/
 
