@@ -1350,6 +1350,7 @@ void
 nsImageLoadingContent::ClearCurrentRequest(nsresult aReason,
                                            const Maybe<OnNonvisible>& aNonvisibleAction)
 {
+  OnCurrentRequestChanged();
   if (!mCurrentRequest) {
     // Even if we didn't have a current request, we might have been keeping
     // a URI and flags as a placeholder for a failed load. Clear that now.

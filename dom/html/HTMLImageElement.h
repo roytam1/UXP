@@ -12,9 +12,13 @@
 #include "nsIDOMHTMLImageElement.h"
 #include "imgRequestProxy.h"
 #include "Units.h"
+#include "nsIDocumentActivity.h"
+#include "nsRefreshDriver.h"
+#include "mozilla/dom/Promise.h"
 #include "nsCycleCollectionParticipant.h"
 
 namespace mozilla {
+namespace image { class Image; }
 class EventChainPreVisitor;
 namespace dom {
 
@@ -23,11 +27,14 @@ class ImageLoadTask;
 class ResponsiveImageSelector;
 class HTMLImageElement final : public nsGenericHTMLElement,
                                public nsImageLoadingContent,
-                               public nsIDOMHTMLImageElement
+                               public nsIDOMHTMLImageElement,
+                               public nsIDocumentActivity,
+                               public nsAPostRefreshObserver
 {
   friend class HTMLSourceElement;
   friend class HTMLPictureElement;
   friend class ImageLoadTask;
+  friend class ImageDecodeTask;
 public:
   explicit HTMLImageElement(already_AddRefed<mozilla::dom::NodeInfo>& aNodeInfo);
 
@@ -115,6 +122,11 @@ public:
   uint32_t NaturalWidth();
   uint32_t NaturalHeight();
   bool Complete();
+  already_AddRefed<Promise> Decode(ErrorResult& aError);
+  NS_IMETHOD Notify(imgIRequest* aRequest, int32_t aType,
+                    const nsIntRect* aData) override;
+  void NotifyOwnerDocumentActivityChanged() override;
+  void DidRefresh() override;
   uint32_t Hspace()
   {
     return GetUnsignedIntAttr(nsGkAtoms::hspace, 0);
@@ -271,20 +283,27 @@ public:
 protected:
   virtual ~HTMLImageElement();
 
-  // Queues a task to run LoadSelectedImage pending stable state.
-  //
-  // Pending Bug 1076583 this is only used by the responsive image
-  // algorithm (InResponsiveMode()) -- synchronous actions when just
-  // using img.src will bypass this, and update source and kick off
-  // image load synchronously.
+  void StartDecode(Promise* aPromise);
+  void CheckDecode();
+  void FinishDecode(bool aSuccess);
+  void ScheduleDecodeImageUnlock();
+  void OnCurrentRequestChanged() override;
+  bool IsDecodeDocumentActive() const;
+  nsTArray<RefPtr<Promise>> mDecodePromises;
+  uint32_t mDecodePendingResolutions = 0;
+  nsCOMPtr<nsIDocument> mDecodeDocument;
+  RefPtr<image::Image> mDecodeImage;
+  RefPtr<nsRefreshDriver> mDecodeRefreshDriver;
+
+  // Use the available-image fast path, or queue source selection in a
+  // microtask shared with decode() and promise reactions.
   void QueueImageLoadTask(bool aAlwaysLoad);
 
   // True if we have a srcset attribute or a <picture> parent, regardless of if
   // any valid responsive sources were parsed from either.
   bool HaveSrcsetOrInPicture();
 
-  // True if we are using the newer image loading algorithm. This will be the
-  // only mode after Bug 1076583
+  // All images now use the asynchronous source-selection algorithm.
   bool InResponsiveMode();
 
   // True if the given URL and density equal the last URL and density that was loaded by this element.
@@ -292,7 +311,9 @@ protected:
 
   // Resolve and load the current mResponsiveSelector (responsive mode) or src
   // attr image.
-  nsresult LoadSelectedImage(bool aForce, bool aNotify, bool aAlwaysLoad);
+  nsresult LoadSelectedImage(bool aForce, bool aNotify, bool aAlwaysLoad,
+                             bool aOnlyIfAvailable = false);
+  bool IsSelectedImageAvailable(nsIURI* aURI, nsIPrincipal* aPrincipal);
 
   // True if this string represents a type we would support on <source type>
   static bool SupportedPictureSourceType(const nsAString& aType);

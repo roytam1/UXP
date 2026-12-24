@@ -263,6 +263,13 @@ public:
   imgLoader();
   nsresult Init();
 
+  // Whether a completed image can be reused synchronously without starting
+  // cache validation or a network request.
+  bool IsImageAvailable(nsIURI* aURI, nsINode* aContext,
+                        nsIPrincipal* aPrincipal, int32_t aCORSMode,
+                        ReferrerPolicy aReferrerPolicy,
+                        nsContentPolicyType aPolicyType);
+
   MOZ_MUST_USE nsresult LoadImage(nsIURI* aURI,
                                   nsIURI* aInitialDocumentURI,
                                   nsIURI* aReferrerURI,

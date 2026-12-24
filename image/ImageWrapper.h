@@ -50,6 +50,11 @@ public:
   virtual void SetInnerWindowID(uint64_t aInnerWindowId) override;
   virtual uint64_t InnerWindowID() const override;
 
+  nsresult DecodeForImageElement(bool& aComplete) override
+  {
+    return mInnerImage->DecodeForImageElement(aComplete);
+  }
+
   virtual bool HasError() override;
   virtual void SetHasError() override;
 

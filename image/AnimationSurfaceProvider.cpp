@@ -22,6 +22,9 @@ AnimationSurfaceProvider::AnimationSurfaceProvider(NotNull<RasterImage*> aImage,
                                                    size_t aCurrentFrame)
   : ISurfaceProvider(ImageKey(aImage.get()), aSurfaceKey,
                      AvailabilityState::StartAsPlaceholder())
+  , mFullDecodeRequested(false)
+  , mDecodeComplete(false)
+  , mDecodeError(false)
   , mImage(aImage.get())
   , mDecodingMutex("AnimationSurfaceProvider::mDecoder")
   , mDecoder(aDecoder.get())
@@ -166,11 +169,54 @@ AnimationSurfaceProvider::IsFinished() const
   return mFrames.Frames()[0]->IsFinished();
 }
 
+void
+AnimationSurfaceProvider::RequestFullDecode(RasterImage* aImage)
+{
+  // Progress callbacks may arrive while the worker is decoding the remaining
+  // frames. Do not wait for its decoder mutex again once the request is made.
+  if (mFullDecodeRequested) {
+    return;
+  }
+  mFullDecodeRequested = true;
+  bool restart = false;
+  {
+    // Use the same lock order as Run(). Never dispatch while holding locks.
+    MutexAutoLock decoderLock(mDecodingMutex);
+    MutexAutoLock framesLock(mFramesMutex);
+    if (!mDecoder || (mFrames.SizeKnown() && !mFrames.MayDiscard())) {
+      return;
+    }
+    if (mFrames.MayDiscard()) {
+      size_t displayed = mFrames.Displayed();
+      restart = mFrames.PendingDecode() == 0;
+      RefPtr<Decoder> decoder = DecoderFactory::CloneAnimationDecoder(mDecoder);
+      if (!decoder) {
+        mDecodeError = true;
+        mFullDecodeRequested = false;
+        return;
+      }
+      mDecoder = decoder;
+      mDecodeComplete = false;
+      mDecodeError = false;
+      mFrames = AnimationFrameBuffer();
+      mFrames.Initialize(SIZE_MAX, SIZE_MAX / 4, displayed);
+    } else {
+      restart = mFrames.RequestFullDecode();
+    }
+    // A previous on-demand pass may already have dropped this reference.
+    mImage = aImage;
+  }
+  if (restart) {
+    DecodePool::Singleton()->AsyncRun(this);
+  }
+}
+
 bool
 AnimationSurfaceProvider::IsFullyDecoded() const
 {
   MutexAutoLock lock(mFramesMutex);
-  return mFrames.SizeKnown() && !mFrames.MayDiscard();
+  return mDecodeComplete && !mDecodeError &&
+         mFrames.SizeKnown() && !mFrames.MayDiscard();
 }
 
 size_t
@@ -391,6 +437,9 @@ AnimationSurfaceProvider::FinishDecoding()
 {
   mDecodingMutex.AssertCurrentThreadOwns();
   MOZ_ASSERT(mDecoder);
+
+  mDecodeError = mDecoder->HasError();
+  mDecodeComplete = true;
 
   if (mImage) {
     // Send notifications.

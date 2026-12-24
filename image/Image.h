@@ -216,6 +216,14 @@ public:
   virtual void SetInnerWindowID(uint64_t aInnerWindowId) = 0;
   virtual uint64_t InnerWindowID() const = 0;
 
+  // Start an asynchronous intrinsic-size decode for HTMLImageElement.decode().
+  // Vector images have no pixel decoding work.
+  virtual nsresult DecodeForImageElement(bool& aComplete)
+  {
+    aComplete = true;
+    return HasError() ? NS_ERROR_FAILURE : NS_OK;
+  }
+
   virtual bool HasError() = 0;
   virtual void SetHasError() = 0;
 
